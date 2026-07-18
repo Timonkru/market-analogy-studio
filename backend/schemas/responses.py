@@ -451,8 +451,12 @@ class TrainingRoundResponse(BaseModel):
     market: str
     date: str                     # Frontend zeigt das Datum erst bei Auflösung
     weekday: int
-    candles: list[OHLCCandle]     # volle Session; Frontend verdeckt ab cut_index
-    cut_index: int                # Cut = Ende der 7. 15min-Kerze (wie Tages-Atlas)
+    candles: list[OHLCCandle]     # volle Session; Frontend verdeckt ab Cut
+    onr_candles: list[OHLCCandle] = []  # Overnight-Kerzen VOR der Session
+    onr_high: float | None = None
+    onr_low: float | None = None
+    anchor_windows: list[AnchorWindow] = []
+    cut_index: int                # Default-Cut = Ende der 7. 15min-Kerze
     truth: str                    # 'L' | 'S' | 'C' (mechanische Test-Wahrheit)
     archetype: str | None = None
     day_change_pct: float | None = None

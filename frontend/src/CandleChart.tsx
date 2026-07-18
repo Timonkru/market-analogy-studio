@@ -26,6 +26,9 @@ interface Props {
   compact?: boolean
   /** Zoom + Pan aktivieren (für Detail-/Hero-Charts) */
   interactive?: boolean
+  /** Deckel für die gerenderte Höhe in px (Chart wird dann nicht breiter
+   *  gezogen als das Seitenverhältnis erlaubt, sondern zentriert). */
+  maxHeightPx?: number
 }
 
 const POS = 'var(--pos)'
@@ -58,6 +61,7 @@ export default function CandleChart({
   hideFrom,
   compact = false,
   interactive = false,
+  maxHeightPx,
 }: Props) {
   // Sichtbarer Ausschnitt [i0, i1) — null = alles
   const [view, setView] = useState<[number, number] | null>(null)
@@ -187,8 +191,15 @@ export default function CandleChart({
       }
     : undefined
 
+  // Höhen-Deckel: Breite so begrenzen, dass die gerenderte Höhe (Breite ×
+  // height/width) maxHeightPx nicht überschreitet — ohne Verzerrung.
+  const wrapStyle =
+    maxHeightPx != null
+      ? { maxWidth: `${Math.round((width / height) * maxHeightPx)}px` }
+      : undefined
+
   return (
-    <div className="chart-wrap">
+    <div className="chart-wrap" style={wrapStyle}>
       {(title || (interactive && view)) && (
         <div className="chart-title">
           {title}

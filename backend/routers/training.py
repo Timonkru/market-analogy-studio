@@ -25,7 +25,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from auth.supabase_jwt import require_pro_access, AuthUser
 from engine import setup_search as ss
-from schemas.responses import OHLCCandle, TrainingBaseRates, TrainingRoundResponse
+from engine.feature_extractor import MARKET_CFG, localize
+from schemas.responses import AnchorWindow, OHLCCandle, TrainingBaseRates, TrainingRoundResponse
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,36 @@ def _classify(h: np.ndarray, l: np.ndarray, o: np.ndarray, c: np.ndarray) -> str
     if clv <= 0.38 and brk_dn:
         return "S"
     return "C"
+
+
+def _onr_candles(market: str, date_iso: str, prev_date_iso: str | None) -> list[dict]:
+    """Overnight-Kerzen (ONR-Fenster: prev session_close -> heutige Eroeffnung)
+    aus dem 15min-Parquet, im Fenster der Feature-Definition (MARKET_CFG)."""
+    cfg = MARKET_CFG.get(market)
+    if cfg is None or prev_date_iso is None:
+        return []
+    df = ss.read_parquet_cached(ss.PROCESSED_DIR / f"{market}_15min.parquet")
+    if df is None or df.empty:
+        return []
+    loc = df.tz_convert(cfg["tz"])
+    onr_start = localize(prev_date_iso, *cfg["onr_prev"], loc.index.tz)
+    end_offset = cfg.get("onr_end_offset", 0)
+    onr_end_date = prev_date_iso if end_offset == -1 else date_iso
+    onr_end = localize(onr_end_date, *cfg["onr_today"], loc.index.tz)
+    if pd.isna(onr_start) or pd.isna(onr_end) or onr_end <= onr_start:
+        return []
+    win = loc.loc[(loc.index >= onr_start) & (loc.index < onr_end)]
+    return [
+        {
+            "timestamp": ts.isoformat(),
+            "open": float(r["open"]),
+            "high": float(r["high"]),
+            "low": float(r["low"]),
+            "close": float(r["close"]),
+            "volume": float(r.get("volume", 0.0)),
+        }
+        for ts, r in win.iterrows()
+    ]
 
 
 def _base_rates(market: str) -> TrainingBaseRates:
@@ -136,11 +167,25 @@ async def training_round(
         gap = row.get("gap_direction")
         events = row.get("events_today")
 
+        def _fnum(key: str):
+            v = row.get(key)
+            if v is None or pd.isna(v):
+                return None
+            return float(v)
+
+        idx_sorted = fdf.sort_index().index
+        pos = int(idx_sorted.get_indexer([d])[0])
+        prev_iso = idx_sorted[pos - 1].strftime("%Y-%m-%d") if pos > 0 else None
+
         return TrainingRoundResponse(
             market=market,
             date=date_iso,
             weekday=int(row.get("weekday", d.weekday())),
             candles=[OHLCCandle(**c) for c in candles],
+            onr_candles=[OHLCCandle(**c) for c in _onr_candles(market, date_iso, prev_iso)],
+            onr_high=_fnum("onr_high"),
+            onr_low=_fnum("onr_low"),
+            anchor_windows=[AnchorWindow(**a) for a in ss.compute_anchor_windows(market, date_iso, timeframe="15min")],
             cut_index=CUT,
             truth=truth,
             archetype=str(arch) if arch is not None and not (isinstance(arch, float) and pd.isna(arch)) else None,

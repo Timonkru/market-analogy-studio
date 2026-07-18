@@ -38,6 +38,7 @@ export default function TrainingView({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [guess, setGuess] = useState<string | null>(null)
+  const [cut, setCut] = useState<number>(7)
   const [stats, setStats] = useState<TrainingStats>(() => loadTrainingStats())
 
   const nextRound = useCallback((market: string) => {
@@ -71,6 +72,10 @@ export default function TrainingView({
 
   const revealed = guess != null
   const correct = revealed && round && guess === round.truth
+
+  // Kombinierter Chart: Overnight-Kerzen (abgeblendet) + Session
+  const base = round?.onr_candles.length ?? 0
+  const combined = round ? [...round.onr_candles, ...round.candles] : []
 
   return (
     <>
@@ -138,16 +143,39 @@ export default function TrainingView({
 
         {round && (
           <>
+            {!revealed && (
+              <div className="chart-toolbar" style={{ justifyContent: 'flex-start', gap: 8 }}>
+                <span className="block-label" style={{ margin: 0 }}>
+                  Sichtbar bis Kerze:
+                </span>
+                <span className="tf-toggle">
+                  {[2, 7].map((c) => (
+                    <button
+                      key={c}
+                      className={`chip toggle ${cut === c ? 'accent' : ''}`}
+                      onClick={() => setCut(c)}
+                    >
+                      {c}.
+                    </button>
+                  ))}
+                </span>
+              </div>
+            )}
             <CandleChart
-              candles={round.candles}
-              hideFrom={revealed ? undefined : round.cut_index}
-              height={260}
+              candles={combined}
+              focusRange={[base, combined.length]}
+              hideFrom={revealed ? undefined : base + cut}
+              onrHigh={round.onr_high}
+              onrLow={round.onr_low}
+              windows={round.anchor_windows}
+              height={250}
+              maxHeightPx={430}
               interactive={revealed}
-              splitIndex={revealed ? round.cut_index : undefined}
+              splitIndex={revealed ? base + cut : undefined}
               title={
                 revealed
-                  ? `${round.market} · ${fmtDate(round.date)}`
-                  : `${round.market} · bis Ende der 7. Kerze — der Rest ist verdeckt`
+                  ? `${round.market} · ${fmtDate(round.date)} · Overnight + Session`
+                  : `${round.market} · Overnight + Session bis Ende der ${cut}. Kerze — Rest verdeckt`
               }
             />
 

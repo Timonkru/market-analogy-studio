@@ -451,6 +451,10 @@ export interface TrainingRoundResponse {
   date: string
   weekday: number
   candles: OHLCCandle[]
+  onr_candles: OHLCCandle[]
+  onr_high: number | null
+  onr_low: number | null
+  anchor_windows: AnchorWindow[]
   cut_index: number
   truth: string
   archetype: string | null
