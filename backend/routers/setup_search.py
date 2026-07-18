@@ -110,6 +110,7 @@ def _row_to_matching_day(date: pd.Timestamp, row: pd.Series, candles: list[dict]
         next_event_days=_i("next_event_days"),
         onr_high=_f("onr_high"),
         onr_low=_f("onr_low"),
+        archetype=(lambda v: None if v in ("None", "nan", "") else v)(_s("archetype", "None")),
         day_close_above_onr=_b("day_close_above_onr"),
         day_close_below_onr=_b("day_close_below_onr"),
         day_close_inside_onr=_b("day_close_inside_onr"),
@@ -184,6 +185,10 @@ async def filter_setups(
     # Apply chips
     chips = [c.model_dump() for c in req.chips]
     filtered = ss.apply_chips(df, chips)
+
+    # Archetyp-Filter (Atlas-Kohorte → Setup-Suche-Querverbindung)
+    if req.archetypes and "archetype" in filtered.columns:
+        filtered = filtered[filtered["archetype"].isin(req.archetypes)]
 
     # Apply global filters
     filtered = ss.apply_global_filters(

@@ -18,9 +18,9 @@ import type {
 } from './api'
 import { getTodayFeatures, postAnalyze } from './api'
 import CandleChart, { Sparkline } from './CandleChart'
+import { ARCH_LABELS, ArchBadge, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
-const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 
 // Deutsche Labels für Prädikat-IDs der Engine (Rest wird roh angezeigt)
 const PRED_LABELS: Record<string, string> = {
@@ -33,44 +33,16 @@ const PRED_LABELS: Record<string, string> = {
   insidebar: 'Insidebar',
 }
 
-function fmtDate(iso: string | undefined | null): string {
-  if (!iso) return '–'
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return iso
-  return `${WEEKDAYS[(d.getDay() + 6) % 7]} ${d.toLocaleDateString('de-DE', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  })}`
-}
-
-function fmtNum(v: number | null | undefined, digits = 2): string {
-  if (v == null || isNaN(v)) return '–'
-  return v.toLocaleString('de-DE', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })
-}
-
-function fmtPct(v: number | null | undefined, digits = 2): string {
-  if (v == null || isNaN(v)) return '–'
-  const s = v > 0 ? '+' : ''
-  return `${s}${fmtNum(v, digits)} %`
-}
-
-function pctClass(v: number | null | undefined): string {
-  if (v == null || isNaN(v) || Math.abs(v) < 0.005) return ''
-  return v > 0 ? 'pos' : 'neg'
-}
-
 export default function HeuteView({
   markets,
   selected,
   onSelect,
+  onOpenAtlas,
 }: {
   markets: MarketInfo[]
   selected: string
   onSelect: (id: string) => void
+  onOpenAtlas: (archetype: string) => void
 }) {
   const [todayF, setTodayF] = useState<TodayFeaturesResponse | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
@@ -305,7 +277,17 @@ export default function HeuteView({
               <span className={pctClass(analysis.reference_day.change_pct)}>
                 {fmtPct(analysis.reference_day.change_pct)}
               </span>
-              ) · {analysis.similar_days.length} ähnlichste Tage
+              )
+              <ArchBadge
+                archetype={analysis.reference_archetype}
+                onClick={
+                  analysis.reference_archetype
+                    ? () => onOpenAtlas(analysis.reference_archetype!)
+                    : undefined
+                }
+                title="Archetyp des Referenztags — Klick öffnet den Atlas"
+              />
+              · {analysis.similar_days.length} ähnlichste Tage
               {live && ' · neu gewichtet nach dem heutigen Start'}
               <button className="btn ghost small" onClick={runAnalysis} disabled={analyzing}>
                 {analyzing ? 'läuft …' : 'neu berechnen'}
@@ -323,6 +305,7 @@ export default function HeuteView({
                     <span className="rank">#{t.rank}</span>
                     <span className="date">{fmtDate(t.match_date)}</span>
                   </div>
+                  <ArchBadge archetype={t.match_archetype} />
                   <Sparkline
                     values={t.match_closes_normalized}
                     reference={analysis.reference_closes_normalized}
@@ -341,8 +324,7 @@ export default function HeuteView({
             </div>
             <div className="hint-line">
               Karte anklicken für Intraday-Detail. Grau = Referenztag, blau =
-              Zwilling. Archetyp-Badges (Trend / V-Rev / Whipsaw / Chop) folgen in
-              Stufe 3.
+              Zwilling. Badge = Archetyp des Zwillingstags (Tages-Atlas).
             </div>
 
             {selectedTwin && (
@@ -351,12 +333,20 @@ export default function HeuteView({
                   <CandleChart
                     candles={selectedTwin.match_candles}
                     height={190}
-                    title={`Zwilling · ${fmtDate(selectedTwin.match_date)}`}
+                    title={`Zwilling · ${fmtDate(selectedTwin.match_date)}${
+                      selectedTwin.match_archetype
+                        ? ` · ${ARCH_LABELS[selectedTwin.match_archetype] ?? selectedTwin.match_archetype}`
+                        : ''
+                    }`}
                   />
                   <CandleChart
                     candles={selectedTwin.next_day_candles}
                     height={190}
-                    title={`Folgetag · ${fmtDate(selectedTwin.next_day_date)}`}
+                    title={`Folgetag · ${fmtDate(selectedTwin.next_day_date)}${
+                      selectedTwin.next_archetype
+                        ? ` · ${ARCH_LABELS[selectedTwin.next_archetype] ?? selectedTwin.next_archetype}`
+                        : ''
+                    }`}
                   />
                 </div>
                 <div className="detail-facts">
@@ -388,6 +378,16 @@ export default function HeuteView({
                         : 'keine'}
                     </dd>
                   </dl>
+                  {selectedTwin.match_archetype && (
+                    <div className="actions" style={{ marginTop: 12 }}>
+                      <button
+                        className="btn ghost small"
+                        onClick={() => onOpenAtlas(selectedTwin.match_archetype!)}
+                      >
+                        alle {ARCH_LABELS[selectedTwin.match_archetype] ?? ''}-Tage im Atlas →
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -417,19 +417,37 @@ export default function HeuteView({
           <div className="placeholder">
             Erscheint nach „Zwillinge finden": wie die{' '}
             {live ? 'heutigen Analogtage' : 'Folgetage der Zwillinge'} endeten —
-            Bull/Bear/Range-Quote, Szenario-Targets. Gruppierung nach Archetyp folgt
-            in Stufe 3.
+            Bull/Bear/Range-Quote, Archetyp-Gruppierung, Szenario-Targets.
           </div>
         ) : (
-          <OutcomePanel analysis={analysis} />
+          <OutcomePanel analysis={analysis} onOpenAtlas={onOpenAtlas} />
         )}
       </section>
     </>
   )
 }
 
-function OutcomePanel({ analysis }: { analysis: AnalyzeResponse }) {
+function OutcomePanel({
+  analysis,
+  onOpenAtlas,
+}: {
+  analysis: AnalyzeResponse
+  onOpenAtlas: (archetype: string) => void
+}) {
   const s = analysis.outcome_stats
+
+  // Archetyp-Gruppierung der Folgetage (UI_SPEC: "6 Trend (avg +1,2%) ...")
+  const archGroups = (() => {
+    const g = new Map<string, { count: number; sum: number }>()
+    for (const t of analysis.similar_days) {
+      const a = t.next_archetype ?? 'unklassifiziert'
+      const e = g.get(a) ?? { count: 0, sum: 0 }
+      e.count += 1
+      e.sum += t.next_day_features.change_pct
+      g.set(a, e)
+    }
+    return [...g.entries()].sort((x, y) => y[1].count - x[1].count)
+  })()
   const scenarios: { key: string; label: string; cls: string }[] = [
     { key: 'bull', label: 'Bull', cls: 'pos' },
     { key: 'bear', label: 'Bear', cls: 'neg' },
@@ -466,6 +484,30 @@ function OutcomePanel({ analysis }: { analysis: AnalyzeResponse }) {
           </div>
         ))}
       </div>
+
+      {archGroups.length > 0 && (
+        <div className="arch-groups">
+          <span className="block-label" style={{ margin: 0 }}>
+            Nach Archetyp:
+          </span>
+          {archGroups.map(([a, g]) => (
+            <span key={a} className="arch-group">
+              {a === 'unklassifiziert' ? (
+                <span className="arch-badge">unklass.</span>
+              ) : (
+                <ArchBadge
+                  archetype={a}
+                  onClick={() => onOpenAtlas(a)}
+                  title="Klick öffnet den Atlas mit diesem Archetyp"
+                />
+              )}
+              <span className="arch-group-stats">
+                {g.count}× · Ø {fmtPct(g.sum / g.count)}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="table-scroll">
         <table className="outcome-table">

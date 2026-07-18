@@ -50,6 +50,10 @@ class SetupSearchRequest(BaseModel):
     date_to: str | None = Field(None, description="To date YYYY-MM-DD")
     weekdays: list[int] | None = Field(None, description="Allowed weekdays (0=Mon, 4=Fri); null = all")
     gap: str = Field("Any", description="'Any' | 'Gap Up' | 'Gap Down' | 'No Gap' | 'Big Gap Up' | 'Big Gap Down'")
+    archetypes: list[str] = Field(
+        default_factory=list,
+        description="Archetyp-Filter (TREND_UP, TREND_DOWN, V_REV_UP, V_REV_DOWN, WHIPSAW, CHOP, NORMAL); leer = alle",
+    )
     events: list[str] = Field(default_factory=list, description="Event tags to filter, e.g. ['FOMC', 'NFP']")
     event_proximity: str = Field(
         "Any",

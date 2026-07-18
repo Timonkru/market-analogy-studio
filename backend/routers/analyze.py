@@ -201,7 +201,22 @@ async def run_analysis(
     # 9. Compute outcome statistics
     stats = compute_outcome_stats(results, ref_open=ref_open)
 
-    # 10. Build response
+    # 10. Archetyp-Lookup aus den Daily-Features (Tages-Atlas-Klassifikator).
+    # Fehlen die Features, bleiben die Badges einfach leer — kein Hard-Fail.
+    arch_by_date: dict[str, str] = {}
+    try:
+        from engine import setup_search as ss
+        fdf = ss.load_daily_features(req.market)
+        if "archetype" in fdf.columns:
+            arch_by_date = {
+                d.strftime("%Y-%m-%d"): str(v)
+                for d, v in fdf["archetype"].dropna().items()
+            }
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"Archetyp-Lookup fehlgeschlagen: {e}")
+
+    # 11. Build response
     similar_days_response = []
     for i, r in enumerate(results):
         candidate = r["candidate"]
@@ -226,6 +241,8 @@ async def run_analysis(
             today_match_pct=_sf(r.get("today_match_pct")),
             n_candles_compared=r.get("n_candles_compared"),
             original_rank=r.get("original_rank"),
+            match_archetype=arch_by_date.get(candidate["date"]),
+            next_archetype=arch_by_date.get(next_day.get("date", "")),
         ))
 
     return AnalyzeResponse(
@@ -240,4 +257,6 @@ async def run_analysis(
         outcome_stats=_stats_to_response(stats),
         ref_open_target=ref_open,
         computed_at=datetime.now().isoformat(),
+        reference_archetype=arch_by_date.get(ref_day["date"]),
+        today_archetype=arch_by_date.get(today_features["date"]) if today_features else None,
     )

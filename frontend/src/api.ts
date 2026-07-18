@@ -57,6 +57,8 @@ export interface SimilarDay {
   event_score: number
   similarity_pct: number
   today_match_pct: number | null
+  match_archetype: string | null
+  next_archetype: string | null
 }
 
 export interface ScenarioTargets {
@@ -100,6 +102,8 @@ export interface AnalyzeResponse {
   outcome_stats: OutcomeStats
   ref_open_target: number
   computed_at: string
+  reference_archetype: string | null
+  today_archetype: string | null
 }
 
 export interface ReadyAnchor {
@@ -172,6 +176,171 @@ export function getTodayFeatures(market: string): Promise<TodayFeaturesResponse>
   return fetch(`/api/setup-search/today-features?market=${encodeURIComponent(market)}`).then(
     jsonOrThrow,
   )
+}
+
+// ─── Setup-Suche ─────────────────────────────────────────────────────────────
+
+export interface AnchorOption {
+  key: string
+  label: string
+  description: string
+}
+
+export interface PredicateOption {
+  id: string
+  label: string
+  scope: 'anchor' | 'day'
+}
+
+export interface AnchorsResponse {
+  market: string
+  anchors: AnchorOption[]
+  anchor_predicates: PredicateOption[]
+  day_predicates: PredicateOption[]
+  available_events: string[]
+}
+
+export interface ChipFilter {
+  anchor: string
+  pred: string
+}
+
+export interface MatchingDay {
+  date: string
+  weekday: number
+  day_open: number | null
+  day_close: number | null
+  day_range: number | null
+  day_bullish: boolean | null
+  gap_pct: number | null
+  gap_direction: string | null
+  events_today: string
+  archetype: string | null
+  candles: OHLCCandle[]
+  anchor_windows: AnchorWindow[]
+  match_rank: number | null
+  yesterday_similarity: number | null
+}
+
+export interface OutcomeBin {
+  count: number
+  pct: number
+  avg_change_pct: number
+  avg_range_pct: number
+  avg_high_pct: number
+  avg_low_pct: number
+  median_change_pct: number
+}
+
+export interface SetupSearchProjection {
+  count: number
+  bullish_pct: number
+  bearish_pct: number
+  range_pct: number
+  avg_change_pct: number
+  median_change_pct: number
+  avg_range_pct: number
+  best_change_pct: number
+  worst_change_pct: number
+  std_change_pct: number
+  bull: OutcomeBin | null
+  bear: OutcomeBin | null
+  range_bin: OutcomeBin | null
+}
+
+export interface ConditionalRow {
+  label: string
+  n: number
+  bull_pct: number
+  avg_range: number | null
+}
+
+export interface SetupSearchResponse {
+  market: string
+  n_matches: number
+  n_total: number
+  match_pct: number
+  days: MatchingDay[]
+  projection: SetupSearchProjection | null
+  by_gap: ConditionalRow[]
+  by_event: ConditionalRow[]
+}
+
+export interface SetupSearchQuery {
+  market: string
+  chips: ChipFilter[]
+  weekdays: number[] | null
+  gap: string
+  archetypes: string[]
+  events: string[]
+  event_proximity: string
+  date_from?: string | null
+  date_to?: string | null
+  max_results?: number
+}
+
+export function getAnchors(market: string): Promise<AnchorsResponse> {
+  return fetch(`/api/setup-search/anchors?market=${encodeURIComponent(market)}`).then(jsonOrThrow)
+}
+
+export function postFilter(q: SetupSearchQuery): Promise<SetupSearchResponse> {
+  return fetch('/api/setup-search/filter', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      market: q.market,
+      chips: q.chips,
+      weekdays: q.weekdays,
+      gap: q.gap,
+      archetypes: q.archetypes,
+      events: q.events,
+      event_proximity: q.event_proximity,
+      date_from: q.date_from ?? null,
+      date_to: q.date_to ?? null,
+      include_projection: true,
+      max_results: q.max_results ?? 100,
+    }),
+  }).then(jsonOrThrow)
+}
+
+// ─── Atlas ───────────────────────────────────────────────────────────────────
+
+export interface AtlasDay {
+  date: string
+  weekday: number
+  archetype: string
+  typicality: number
+  day_change_pct: number | null
+  day_range_pct: number | null
+  gap_direction: string
+  events_today: string
+  candles: OHLCCandle[]
+}
+
+export interface AtlasResponse {
+  market: string
+  archetype: string
+  counts: Record<string, number>
+  n_total: number
+  n_category: number
+  days: AtlasDay[]
+  offset: number
+  limit: number
+}
+
+export function getAtlas(
+  market: string,
+  archetype: string,
+  offset = 0,
+  limit = 24,
+): Promise<AtlasResponse> {
+  const p = new URLSearchParams({
+    market,
+    archetype,
+    offset: String(offset),
+    limit: String(limit),
+  })
+  return fetch(`/api/atlas/gallery?${p}`).then(jsonOrThrow)
 }
 
 export function postAnalyze(opts: {

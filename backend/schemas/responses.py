@@ -54,6 +54,9 @@ class SimilarDay(BaseModel):
     today_match_pct: float | None = None
     n_candles_compared: int | None = None
     original_rank: int | None = None
+    # Archetyp-Badges (Tages-Atlas-Klassifikator aus den Daily-Features)
+    match_archetype: str | None = None
+    next_archetype: str | None = None
 
 
 class ScenarioTargets(BaseModel):
@@ -101,6 +104,8 @@ class AnalyzeResponse(BaseModel):
     outcome_stats: OutcomeStats
     ref_open_target: float
     computed_at: str
+    reference_archetype: str | None = None
+    today_archetype: str | None = None
 
 
 class MarketInfo(BaseModel):
@@ -194,6 +199,7 @@ class MatchingDay(BaseModel):
     next_event_days: int = 999
     onr_high: float | None = None
     onr_low: float | None = None
+    archetype: str | None = None
     day_close_above_onr: bool | None = None
     day_close_below_onr: bool | None = None
     day_close_inside_onr: bool | None = None
@@ -329,6 +335,32 @@ class TodayFeaturesResponse(BaseModel):
     today_onr_low: float | None = None
     today_gap_pct: float | None = None
     today_gap_direction: str = "No Data"
+
+
+# ─── Atlas (Archetyp-Galerie) ────────────────────────────────────────────────
+
+class AtlasDay(BaseModel):
+    """Ein Tag der Archetyp-Galerie."""
+    date: str
+    weekday: int
+    archetype: str
+    typicality: float
+    day_change_pct: float | None = None
+    day_range_pct: float | None = None
+    gap_direction: str = "No Data"
+    events_today: str = "None"
+    candles: list[OHLCCandle] = []
+
+
+class AtlasResponse(BaseModel):
+    market: str
+    archetype: str                    # angefragte Kategorie
+    counts: dict[str, int] = {}       # Basisraten: Tage je Archetyp (ganzer Korpus)
+    n_total: int = 0                  # klassifizierte Tage gesamt
+    n_category: int = 0               # Tage in der angefragten Kategorie
+    days: list[AtlasDay] = []         # sortiert nach Typikalitaet (klarste zuerst)
+    offset: int = 0
+    limit: int = 0
 
 
 # Resolve forward reference for MatchingDay.extra_markets

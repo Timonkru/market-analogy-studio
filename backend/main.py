@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 # Arbeitsverzeichnis funktioniert (Studio-Konsolidierung 2026-07-19).
 load_dotenv(Path(__file__).parent / ".env")
 
-from routers import health, markets, analyze, overview, setup_search  # noqa: E402
+from routers import health, markets, analyze, overview, setup_search, atlas  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -67,3 +67,4 @@ app.include_router(markets.router, prefix="/api")
 app.include_router(analyze.router, prefix="/api")
 app.include_router(overview.router, prefix="/api")
 app.include_router(setup_search.router, prefix="/api")
+app.include_router(atlas.router, prefix="/api")

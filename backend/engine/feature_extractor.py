@@ -17,6 +17,11 @@ import numpy as np
 # Import calendar service for event tagging
 sys.path.insert(0, str(Path(__file__).parent))
 try:
+    from archetype import day_metrics, classify_day, typicality
+except ImportError:
+    day_metrics = None
+
+try:
     from calendar_service import load_event_calendar, get_events_for_date, get_nearby_events, create_sample_calendar
 except ImportError:
     # Fallback if import fails
@@ -416,6 +421,7 @@ def build_features(market):
 
     rows = []
     prev_d = None
+    session_ranges = []  # rollierender Session-Range-Speicher fuer Archetyp-ATR
     anchor_prefixes = []
     if 'eu' in cfg['anchors']:  anchor_prefixes += [a for a, *_ in EU_ANCHORS_5M] + [a for a, *_ in EU_ANCHORS_15M]
     if 'us' in cfg['anchors']:  anchor_prefixes += [a for a, *_ in US_ANCHORS_5M] + [a for a, *_ in US_ANCHORS_15M]
@@ -446,6 +452,31 @@ def build_features(market):
             feats.update(extract_jpn(ds, df5_tokyo, df15_tokyo))
 
         feats.update(extract_session_levels(ds, prev_ds, df15_main, cfg))
+
+        # Archetyp (Tages-Atlas-Klassifikator, 1:1 aus KasseRL) auf Session-M5.
+        # session_ranges wird nur mit vollwertigen Sessions (>=48 M5-Bars)
+        # gefuellt — identisch zum Atlas-Generator.
+        if day_metrics is not None:
+            a_open = cfg.get('trading_day_open', cfg['onr_today'])
+            s0 = localize(ds, *a_open, df5_main.index.tz)
+            s1 = localize(ds, *cfg['session_close'], df5_main.index.tz)
+            if not pd.isna(s0) and not pd.isna(s1) and s1 > s0:
+                sess5 = df5_main.loc[(df5_main.index >= s0) & (df5_main.index < s1)]
+                if len(sess5) >= 48:
+                    rng = float(sess5['high'].max() - sess5['low'].min())
+                    atr = float(np.mean(session_ranges[-20:])) if len(session_ranges) >= 10 else np.nan
+                    m = day_metrics(sess5['open'].values, sess5['high'].values,
+                                    sess5['low'].values, sess5['close'].values, atr)
+                    if rng > 0:
+                        session_ranges.append(rng)
+                    if m is not None:
+                        cat = classify_day(m)
+                        feats['archetype'] = cat
+                        feats['arch_typicality'] = float(typicality(cat, m))
+                        feats['arch_clv'] = float(m['clv'])
+                        feats['arch_eff'] = float(m['eff'])
+                        feats['arch_rng_atr'] = float(m['rng_atr'])
+                        feats['arch_dbl_break'] = bool(m['dbl_break'])
 
         if prev_d is not None and len(rows) > 0:
             prev = rows[-1]

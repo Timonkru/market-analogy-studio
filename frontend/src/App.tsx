@@ -11,6 +11,8 @@ import { useEffect, useMemo, useState } from 'react'
 import type { MarketInfo } from './api'
 import { getMarkets } from './api'
 import HeuteView from './HeuteView'
+import SucheView from './SucheView'
+import AtlasView from './AtlasView'
 
 type View = 'heute' | 'suche' | 'atlas' | 'training'
 
@@ -33,6 +35,18 @@ export default function App() {
   const [markets, setMarkets] = useState<MarketInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string>('DAX')
+  // Querverbindungen zwischen den Zugängen (UI_SPEC)
+  const [atlasArchetype, setAtlasArchetype] = useState<string>('TREND_UP')
+  const [suchePreset, setSuchePreset] = useState<string[] | null>(null)
+
+  const openAtlas = (archetype: string) => {
+    setAtlasArchetype(archetype)
+    setView('atlas')
+  }
+  const openSucheMitArchetyp = (archetype: string) => {
+    setSuchePreset([archetype])
+    setView('suche')
+  }
 
   useEffect(() => {
     getMarkets()
@@ -76,7 +90,7 @@ export default function App() {
             onClick={() => setView(n.id)}
           >
             {n.label}
-            {n.id !== 'heute' && <span className="hint">bald</span>}
+            {n.id === 'training' && <span className="hint">bald</span>}
           </button>
         ))}
         <div className="nav-footer">
@@ -101,7 +115,29 @@ export default function App() {
         ) : !markets ? (
           <div className="notice loading">Lade Marktdaten …</div>
         ) : view === 'heute' ? (
-          <HeuteView markets={markets} selected={selected} onSelect={setSelected} />
+          <HeuteView
+            markets={markets}
+            selected={selected}
+            onSelect={setSelected}
+            onOpenAtlas={openAtlas}
+          />
+        ) : view === 'suche' ? (
+          <SucheView
+            markets={markets.map((m) => m.id)}
+            selected={selected}
+            onSelect={setSelected}
+            presetArchetypes={suchePreset}
+            clearPreset={() => setSuchePreset(null)}
+          />
+        ) : view === 'atlas' ? (
+          <AtlasView
+            markets={markets.map((m) => m.id)}
+            selected={selected}
+            onSelect={setSelected}
+            archetype={atlasArchetype}
+            onArchetype={setAtlasArchetype}
+            onRefine={openSucheMitArchetyp}
+          />
         ) : (
           <ComingView view={view} />
         )}
@@ -112,7 +148,7 @@ export default function App() {
           Kontext-Werkzeug, kein Signal-Generator. Jede angezeigte Zahl ist
           berechnet — keine Prognosen.
         </span>
-        <span>Ausbaustufe 2 · lokal</span>
+        <span>Ausbaustufe 3 · lokal</span>
       </footer>
     </div>
   )
