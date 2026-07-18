@@ -238,6 +238,7 @@ export default function HeuteView({
                 onrLow={todayF.today_onr_low}
                 windows={todayF.today_anchor_windows}
                 height={210}
+                interactive
                 title={`${selected} · ${tf1} · ${fmtDate(todayF.date)}`}
               />
             </div>
@@ -271,13 +272,9 @@ export default function HeuteView({
               <div className="hero-match">
                 <div className="hero-charts">
                   <CandleChart
-                    candles={analysis.today_candles}
-                    height={170}
-                    title={`Heute · ${fmtDate(analysis.today.date)}`}
-                  />
-                  <CandleChart
                     candles={analysis.analogs[0].candles}
-                    height={170}
+                    height={190}
+                    interactive
                     splitIndex={
                       analysis.today_is_complete
                         ? undefined
@@ -288,6 +285,15 @@ export default function HeuteView({
                       1,
                     )} %`}
                   />
+                  <div className="training-slot">
+                    <div className="block-label">TRAINING</div>
+                    <div className="placeholder">
+                      Hier erscheinen deine Trainings-Stats (Score, Serie,
+                      R-Kurve), sobald der Training-Zugang steht — nächster
+                      Ausbauschritt.
+                      <span className="badge-soon">bald</span>
+                    </div>
+                  </div>
                 </div>
                 <div className="hero-facts">
                   <div className="hero-line">

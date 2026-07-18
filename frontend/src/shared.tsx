@@ -170,6 +170,7 @@ export function SlideshowPanel({
               onrLow={ctx.onr_low}
               windows={ctx.anchor_windows}
               height={260}
+              interactive
               title={`${ctx.prev_date ? `${fmtDate(ctx.prev_date)}  ·  ` : ''}${fmtDate(
                 ctx.date,
               )}${ctx.next_date ? `  ·  ${fmtDate(ctx.next_date)}` : ''}`}

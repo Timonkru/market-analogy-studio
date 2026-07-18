@@ -1,9 +1,11 @@
 /**
  * SVG-Kerzenchart — ohne Chart-Bibliothek, damit das Produkt schlank
- * und offline-fähig bleibt. Immer mit Zeit- und Preis-Skala (Timon 19.07.);
- * optional ONR-Linien, Anker-Fenster und Überschneidungs-Markierung.
+ * und offline-fähig bleibt. Immer mit Zeit- und Preis-Skala.
+ * interactive: Scrollrad = Zoom (am Cursor verankert), Ziehen = Verschieben,
+ * Doppelklick = Reset. Y-Skala folgt dem sichtbaren Ausschnitt.
  */
 
+import { useEffect, useRef, useState } from 'react'
 import type { OHLCCandle, AnchorWindow } from './api'
 
 interface Props {
@@ -19,10 +21,13 @@ interface Props {
   focusRange?: [number, number]
   /** compact = kleinere Beschriftung für Galerie-Karten */
   compact?: boolean
+  /** Zoom + Pan aktivieren (für Detail-/Hero-Charts) */
+  interactive?: boolean
 }
 
 const POS = 'var(--pos)'
 const NEG = 'var(--neg)'
+const MIN_SPAN = 8
 
 function fmtPrice(v: number, span: number): string {
   const digits = span < 0.5 ? 4 : span < 5 ? 2 : span < 50 ? 1 : 0
@@ -48,69 +53,164 @@ export default function CandleChart({
   splitIndex,
   focusRange,
   compact = false,
+  interactive = false,
 }: Props) {
-  if (!candles.length) {
+  // Sichtbarer Ausschnitt [i0, i1) — null = alles
+  const [view, setView] = useState<[number, number] | null>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const dragRef = useRef<{ x: number; view: [number, number] } | null>(null)
+
+  const nAll = candles.length
+
+  // Bei neuen Kerzen (Tag/Timeframe-Wechsel) Zoom zurücksetzen
+  useEffect(() => {
+    setView(null)
+  }, [candles])
+
+  // Scrollrad-Zoom braucht einen non-passive Listener (preventDefault)
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg || !interactive || nAll === 0) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      setView((cur) => {
+        const [a, b] = cur ?? [0, nAll]
+        const span = b - a
+        const rect = svg.getBoundingClientRect()
+        const fx = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1)
+        const anchor = a + fx * span
+        const factor = e.deltaY > 0 ? 1.25 : 1 / 1.25
+        let newSpan = Math.round(span * factor)
+        newSpan = Math.min(Math.max(newSpan, MIN_SPAN), nAll)
+        let n0 = Math.round(anchor - fx * newSpan)
+        n0 = Math.min(Math.max(n0, 0), nAll - newSpan)
+        const next: [number, number] = [n0, n0 + newSpan]
+        return next[0] === 0 && next[1] === nAll ? null : next
+      })
+    }
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', onWheel)
+  }, [interactive, nAll])
+
+  if (!nAll) {
     return <div className="chart-empty">keine Kerzen</div>
   }
 
-  const n = candles.length
+  const [i0, i1] = view ?? [0, nAll]
+  const vis = candles.slice(i0, i1)
+  const n = vis.length
+
   const step = 8
   const bodyW = 5
   const padL = 4
-  const padR = compact ? 34 : 44 // Platz für Preis-Skala rechts
+  const padR = compact ? 34 : 44
   const padT = 10
-  const padB = compact ? 12 : 16 // Platz für Zeit-Skala unten
-  const fs = compact ? 6.5 : 8 // Skalen-Schriftgröße
+  const padB = compact ? 12 : 16
+  const fs = compact ? 6.5 : 8
   const width = padL + padR + n * step
 
-  let lo = Math.min(...candles.map((c) => c.low))
-  let hi = Math.max(...candles.map((c) => c.high))
-  if (onrHigh != null) hi = Math.max(hi, onrHigh)
-  if (onrLow != null) lo = Math.min(lo, onrLow)
+  let lo = Math.min(...vis.map((c) => c.low))
+  let hi = Math.max(...vis.map((c) => c.high))
+  // ONR nur in die Skala zwingen, wenn nicht gezoomt ist
+  if (!view && onrHigh != null) hi = Math.max(hi, onrHigh)
+  if (!view && onrLow != null) lo = Math.min(lo, onrLow)
   const span = hi - lo || 1
   const y = (v: number) => padT + ((hi - v) / span) * (height - padT - padB)
-  const x = (i: number) => padL + i * step + step / 2
+  const x = (li: number) => padL + li * step + step / 2 // li = lokaler Index
   const plotRight = padL + n * step
 
-  // Preis-Skala: 4 runde Ticks
   const nTicks = 4
   const ticks: number[] = []
   for (let i = 0; i <= nTicks; i++) ticks.push(lo + (span * i) / nTicks)
 
-  // Zeit-Skala: ~5 Labels gleichmäßig
   const nTimeLabels = compact ? 3 : 5
   const timeIdx: number[] = []
   for (let i = 0; i < nTimeLabels; i++) {
     timeIdx.push(Math.round((i * (n - 1)) / Math.max(nTimeLabels - 1, 1)))
   }
 
-  // Anker-Fenster → Kerzen-Indexbereiche (über Zeitstempel-Vergleich)
-  const times = candles.map((c) => new Date(c.timestamp).getTime())
+  // Anker-Fenster (globale Zeit → lokale Indizes)
+  const times = vis.map((c) => new Date(c.timestamp).getTime())
   const winRects = windows
     .map((w) => {
       const start = new Date(w.start_iso).getTime()
       const end = start + w.duration_min * 60_000
-      let i0 = -1
-      let i1 = -1
+      let a = -1
+      let b = -1
       for (let i = 0; i < n; i++) {
         if (times[i] >= start && times[i] < end) {
-          if (i0 < 0) i0 = i
-          i1 = i
+          if (a < 0) a = i
+          b = i
         }
       }
-      return i0 < 0 ? null : { label: w.label, i0, i1 }
+      return a < 0 ? null : { label: w.label, i0: a, i1: b }
     })
     .filter(Boolean) as { label: string; i0: number; i1: number }[]
 
+  const splitLocal = splitIndex != null ? splitIndex - i0 : null
+  const focusLocal: [number, number] | null = focusRange
+    ? [focusRange[0] - i0, focusRange[1] - i0]
+    : null
+
+  const onPointerDown = interactive
+    ? (e: React.PointerEvent<SVGSVGElement>) => {
+        dragRef.current = { x: e.clientX, view: view ?? [0, nAll] }
+        ;(e.target as Element).setPointerCapture?.(e.pointerId)
+      }
+    : undefined
+  const onPointerMove = interactive
+    ? (e: React.PointerEvent<SVGSVGElement>) => {
+        const d = dragRef.current
+        const svg = svgRef.current
+        if (!d || !svg) return
+        const rect = svg.getBoundingClientRect()
+        const [a, b] = d.view
+        const spanC = b - a
+        const dCandles = Math.round(((d.x - e.clientX) / rect.width) * spanC)
+        if (dCandles === 0) return
+        let n0 = Math.min(Math.max(a + dCandles, 0), nAll - spanC)
+        setView(n0 === 0 && n0 + spanC === nAll ? null : [n0, n0 + spanC])
+      }
+    : undefined
+  const onPointerUp = interactive
+    ? () => {
+        dragRef.current = null
+      }
+    : undefined
+
   return (
     <div className="chart-wrap">
-      {title && <div className="chart-title">{title}</div>}
+      {(title || (interactive && view)) && (
+        <div className="chart-title">
+          {title}
+          {interactive && view && (
+            <button
+              className="chart-reset"
+              onClick={() => setView(null)}
+              title="Zoom zurücksetzen (auch Doppelklick)"
+            >
+              ⟲ {i1 - i0} Kerzen
+            </button>
+          )}
+        </div>
+      )}
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${width} ${height}`}
-        style={{ width: '100%', height: 'auto', display: 'block' }}
+        style={{
+          width: '100%',
+          height: 'auto',
+          display: 'block',
+          cursor: interactive ? (view ? 'grab' : 'crosshair') : undefined,
+          touchAction: interactive ? 'none' : undefined,
+        }}
         role="img"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={onPointerUp}
+        onDoubleClick={interactive ? () => setView(null) : undefined}
       >
-        {/* Preis-Gitter + Skala rechts */}
         {ticks.map((t, k) => (
           <g key={`t${k}`}>
             <line
@@ -133,7 +233,6 @@ export default function CandleChart({
           </g>
         ))}
 
-        {/* Zeit-Skala unten */}
         {timeIdx.map((i, k) => (
           <text
             key={`x${k}`}
@@ -144,7 +243,7 @@ export default function CandleChart({
             fontFamily="var(--mono)"
             textAnchor="middle"
           >
-            {fmtTime(candles[i].timestamp)}
+            {vis[i] ? fmtTime(vis[i].timestamp) : ''}
           </text>
         ))}
 
@@ -172,34 +271,33 @@ export default function CandleChart({
           </g>
         ))}
 
-        {onrHigh != null && (
+        {onrHigh != null && onrHigh <= hi && onrHigh >= lo && (
           <g>
             <line x1={padL} x2={plotRight} y1={y(onrHigh)} y2={y(onrHigh)} stroke="var(--faint)" strokeWidth={0.7} strokeDasharray="3 3" />
             <text x={plotRight - 2} y={y(onrHigh) - 2} fontSize={6.5} fill="var(--faint)" textAnchor="end" fontFamily="var(--mono)">ONR-H</text>
           </g>
         )}
-        {onrLow != null && (
+        {onrLow != null && onrLow <= hi && onrLow >= lo && (
           <g>
             <line x1={padL} x2={plotRight} y1={y(onrLow)} y2={y(onrLow)} stroke="var(--faint)" strokeWidth={0.7} strokeDasharray="3 3" />
             <text x={plotRight - 2} y={y(onrLow) + 7} fontSize={6.5} fill="var(--faint)" textAnchor="end" fontFamily="var(--mono)">ONR-L</text>
           </g>
         )}
 
-        {/* Session-Grenzen des fokussierten Tages (Vorher/Nachher-Kontext) */}
-        {focusRange && focusRange[0] > 0 && (
+        {focusLocal && focusLocal[0] > 0 && focusLocal[0] < n && (
           <line
-            x1={x(focusRange[0]) - step / 2}
-            x2={x(focusRange[0]) - step / 2}
+            x1={x(focusLocal[0]) - step / 2}
+            x2={x(focusLocal[0]) - step / 2}
             y1={padT - 4}
             y2={height - padB + 4}
             stroke="var(--faint)"
             strokeWidth={0.8}
           />
         )}
-        {focusRange && focusRange[1] < n && (
+        {focusLocal && focusLocal[1] > 0 && focusLocal[1] < n && (
           <line
-            x1={x(focusRange[1]) - step / 2}
-            x2={x(focusRange[1]) - step / 2}
+            x1={x(focusLocal[1]) - step / 2}
+            x2={x(focusLocal[1]) - step / 2}
             y1={padT - 4}
             y2={height - padB + 4}
             stroke="var(--faint)"
@@ -207,12 +305,11 @@ export default function CandleChart({
           />
         )}
 
-        {/* Überschneidungs-Markierung: bis hier reicht der Vergleich mit heute */}
-        {splitIndex != null && splitIndex > 0 && splitIndex < n && (
+        {splitLocal != null && splitLocal > 0 && splitLocal < n && (
           <g>
             <line
-              x1={x(splitIndex - 1) + step / 2}
-              x2={x(splitIndex - 1) + step / 2}
+              x1={x(splitLocal - 1) + step / 2}
+              x2={x(splitLocal - 1) + step / 2}
               y1={padT - 4}
               y2={height - padB + 4}
               stroke="var(--accent)"
@@ -220,7 +317,7 @@ export default function CandleChart({
               strokeDasharray="4 3"
             />
             <text
-              x={x(splitIndex - 1) + step / 2 + 3}
+              x={x(splitLocal - 1) + step / 2 + 3}
               y={padT + 4}
               fontSize={fs}
               fill="var(--accent)"
@@ -231,12 +328,12 @@ export default function CandleChart({
           </g>
         )}
 
-        {candles.map((c, i) => {
+        {vis.map((c, i) => {
           const up = c.close >= c.open
           const col = up ? POS : NEG
           let opacity = 1
-          if (focusRange && (i < focusRange[0] || i >= focusRange[1])) opacity = 0.35
-          else if (splitIndex != null && i >= splitIndex) opacity = 0.45
+          if (focusLocal && (i < focusLocal[0] || i >= focusLocal[1])) opacity = 0.35
+          else if (splitLocal != null && i >= splitLocal) opacity = 0.45
           const top = y(Math.max(c.open, c.close))
           const bot = y(Math.min(c.open, c.close))
           return (
@@ -253,6 +350,9 @@ export default function CandleChart({
           )
         })}
       </svg>
+      {interactive && (
+        <div className="chart-hint">Scrollrad = Zoom · Ziehen = Verschieben · Doppelklick = Reset</div>
+      )}
     </div>
   )
 }

@@ -643,6 +643,31 @@ button.atlas-card.clickable.selected { border-color: var(--accent); background: 
   margin-bottom: 4px;
 }
 
+.chart-title { display: flex; align-items: center; gap: 10px; }
+.chart-reset {
+  all: unset;
+  cursor: pointer;
+  font-size: 10px;
+  font-family: var(--mono);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.chart-hint {
+  font-size: 10px;
+  color: var(--faint);
+  margin-top: 2px;
+  font-family: var(--mono);
+}
+
+.training-slot {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+.training-slot .block-label { margin-top: 0; }
+
 /* ---------- Footer ---------- */
 .footer {
   grid-area: footer;
