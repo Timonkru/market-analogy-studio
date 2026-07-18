@@ -4,6 +4,7 @@ Lädt wirtschaftliche Events (FOMC, NFP, CPI etc.) und taggt Handelstage damit.
 """
 
 import json
+import os
 import pandas as pd
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -12,7 +13,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-CALENDAR_DIR = Path(__file__).parent.parent / "data" / "calendar"
+# DATA_DIR-Env = gemeinsamer Datenordner (Studio-Konvention)
+CALENDAR_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).parent.parent / "data"))) / "calendar"
 
 # Major recurring economic events and their typical schedule
 KNOWN_EVENTS = {

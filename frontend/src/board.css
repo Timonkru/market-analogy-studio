@@ -250,6 +250,156 @@ body {
 .notice.loading { border-left-color: var(--accent); color: var(--muted); }
 .notice code { font-family: var(--mono); color: var(--text); font-size: 12px; }
 
+/* ---------- Stufe-2: Heute-Fluss ---------- */
+.stage.wide { margin-bottom: 14px; min-height: 0; }
+
+.status-chip {
+  margin-left: 10px;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  font-family: var(--mono);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 7px;
+}
+.status-chip.live { color: var(--pos); border-color: var(--pos); }
+
+.heute-grid { display: grid; grid-template-columns: 320px 1fr; gap: 20px; }
+@media (max-width: 1000px) { .heute-grid { grid-template-columns: 1fr; } }
+
+.pos { color: var(--pos); }
+.neg { color: var(--neg); }
+
+.chart-wrap { min-width: 0; }
+.chart-title {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--faint);
+  margin-bottom: 6px;
+}
+.chart-empty { color: var(--faint); font-size: 12px; padding: 20px; }
+
+.block-label {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  margin: 14px 0 6px;
+}
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 11.5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: var(--muted);
+}
+.chip em { font-style: normal; color: var(--text); }
+.chip.accent { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+
+.hint-line { font-size: 11.5px; color: var(--faint); margin-top: 10px; line-height: 1.5; }
+
+/* Zwillings-Karten */
+.twin-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.twin-meta strong { color: var(--text); }
+
+.btn.small { padding: 4px 10px; font-size: 11.5px; }
+
+.twin-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.twin-card {
+  all: unset;
+  cursor: pointer;
+  flex: 0 0 150px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.twin-card:hover { border-color: var(--faint); }
+.twin-card.selected { border-color: var(--accent); background: var(--accent-dim); }
+
+.twin-head { display: flex; justify-content: space-between; font-size: 11.5px; }
+.twin-head .rank { color: var(--accent); font-family: var(--mono); }
+.twin-head .date { color: var(--text); }
+
+.twin-foot { display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
+.twin-foot .sim { color: var(--muted); font-family: var(--mono); }
+.twin-foot .next { font-family: var(--mono); }
+
+.twin-events { font-size: 10px; color: var(--faint); }
+
+.twin-detail {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr 260px;
+  gap: 20px;
+}
+@media (max-width: 1100px) { .twin-detail { grid-template-columns: 1fr; } }
+
+.detail-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }
+@media (max-width: 800px) { .detail-charts { grid-template-columns: 1fr; } }
+
+/* Ausgang */
+.outcome-summary { font-size: 13px; margin-bottom: 10px; line-height: 1.6; }
+
+.outcome-bar {
+  display: flex;
+  gap: 2px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 14px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.outcome-bar .seg { padding: 5px 8px; text-align: center; white-space: nowrap; }
+.outcome-bar .seg.bull { background: rgba(79, 208, 140, 0.25); color: var(--pos); }
+.outcome-bar .seg.bear { background: rgba(224, 104, 95, 0.25); color: var(--neg); }
+.outcome-bar .seg.range { background: var(--panel-2); color: var(--muted); }
+
+.table-scroll { overflow-x: auto; }
+
+.outcome-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+.outcome-table th, .outcome-table td {
+  padding: 5px 12px 5px 0;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+}
+.outcome-table th {
+  color: var(--faint);
+  font-weight: 400;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+}
+.outcome-table th:first-child, .outcome-table td:first-child { text-align: left; }
+.outcome-table tr.weak td { color: var(--faint); }
+.warn-n { color: var(--neg); }
+
 /* ---------- Footer ---------- */
 .footer {
   grid-area: footer;

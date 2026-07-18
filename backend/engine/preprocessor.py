@@ -9,11 +9,20 @@ from typing import Optional
 
 
 def split_into_days(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """Split continuous OHLCV data into individual trading days."""
+    """Split continuous OHLCV data into individual trading days.
+
+    Wochenend-Stummel (Futures/FX-Reopen Sonntagabend, ~8 Kerzen) werden
+    verworfen: Sie sind keine Handelstage, wurden aber vorher als solche
+    gezaehlt — dadurch war der "Folgetag" jedes Freitags-Zwillings eine
+    Sonntags-Mini-Session und die Ausgang-Statistik fuer Freitage wertlos
+    (Befund 2026-07-18: DAX 265 Sonntage, Median 8 Kerzen).
+    """
     df = df.copy()
     df["date"] = df.index.date
     days = {}
     for date, group in df.groupby("date"):
+        if date.weekday() >= 5:  # Sa/So: Reopen-Stummel, kein Handelstag
+            continue
         if len(group) >= 4:  # Mindestens 4 Candles pro Tag
             days[str(date)] = group.drop(columns=["date"])
     return days

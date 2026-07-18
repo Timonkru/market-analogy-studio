@@ -8,6 +8,7 @@ FX 08:15, ONR levels, prev-day H/L, etc.) so filter queries become a pandas mask
 Output: data/features/{market}_daily.parquet
 """
 import argparse
+import os
 import sys
 from pathlib import Path
 import pandas as pd
@@ -25,8 +26,11 @@ except ImportError:
     create_sample_calendar = lambda: pd.DataFrame()
 
 ROOT = Path(__file__).parent.parent
-DATA_DIR = ROOT / 'data' / 'processed'
-OUT_DIR = ROOT / 'data' / 'features'
+# DATA_DIR-Env = gemeinsamer Datenordner (Studio-Konvention, wie data_loader
+# und setup_search); Fallback: backend/data
+_DATA_BASE = Path(os.getenv('DATA_DIR', str(ROOT / 'data')))
+DATA_DIR = _DATA_BASE / 'processed'
+OUT_DIR = _DATA_BASE / 'features'
 OUT_DIR.mkdir(exist_ok=True, parents=True)
 
 # Per-market config:

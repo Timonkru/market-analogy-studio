@@ -1,28 +1,18 @@
 /**
- * Market Analogy Studio — Board-Shell (Ausbaustufe 1)
+ * Market Analogy Studio — Board-Shell (Ausbaustufe 2)
  *
  * Ein Korpus, drei Zugänge, eine Ergebnis-Grammatik (UI_SPEC.md):
  * [Heute] [Setup-Suche] [Atlas] [Training] auf EINEM Board.
- * Stufe 1 = Gerüst + echte Datenanbindung (/api/markets).
- * Noch nicht gebaute Flächen sind ehrlich als "im Aufbau" markiert —
- * keine toten Features vortäuschen (Anti-Slop-Regel).
+ * Stufe 2 = Heute-Fluss mit echter Engine: Tageszustand, DTW-Zwillinge,
+ * Ausgang-Statistik. Noch nicht gebaute Flächen bleiben ehrlich markiert.
  */
 
 import { useEffect, useMemo, useState } from 'react'
-
-// ---- API-Typen (Spiegel von backend/schemas/responses.py) ----
-interface MarketInfo {
-  id: string
-  name: string
-  timezone: string
-  trading_hours: string[]
-  timeframes: string[]
-  date_range: Record<string, [string, string] | null>
-}
+import type { MarketInfo } from './api'
+import { getMarkets } from './api'
+import HeuteView from './HeuteView'
 
 type View = 'heute' | 'suche' | 'atlas' | 'training'
-
-const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
 
 const NAV: { id: View; label: string }[] = [
   { id: 'heute', label: 'Heute' },
@@ -45,19 +35,10 @@ export default function App() {
   const [selected, setSelected] = useState<string>('DAX')
 
   useEffect(() => {
-    fetch('/api/markets')
-      .then((r) => {
-        if (!r.ok) throw new Error(`API antwortet mit ${r.status}`)
-        return r.json()
-      })
+    getMarkets()
       .then((d) => setMarkets(d.markets))
       .catch((e) => setError(String(e.message ?? e)))
   }, [])
-
-  const market = useMemo(
-    () => markets?.find((m) => m.id === selected) ?? null,
-    [markets, selected],
-  )
 
   // Datenstand = jüngstes 15min-Range-Ende über alle Märkte
   const dataUntil = useMemo(() => {
@@ -120,12 +101,7 @@ export default function App() {
         ) : !markets ? (
           <div className="notice loading">Lade Marktdaten …</div>
         ) : view === 'heute' ? (
-          <HeuteView
-            markets={markets}
-            market={market}
-            selected={selected}
-            onSelect={setSelected}
-          />
+          <HeuteView markets={markets} selected={selected} onSelect={setSelected} />
         ) : (
           <ComingView view={view} />
         )}
@@ -136,126 +112,9 @@ export default function App() {
           Kontext-Werkzeug, kein Signal-Generator. Jede angezeigte Zahl ist
           berechnet — keine Prognosen.
         </span>
-        <span>Ausbaustufe 1 · lokal</span>
+        <span>Ausbaustufe 2 · lokal</span>
       </footer>
     </div>
-  )
-}
-
-function HeuteView({
-  markets,
-  market,
-  selected,
-  onSelect,
-}: {
-  markets: MarketInfo[]
-  market: MarketInfo | null
-  selected: string
-  onSelect: (id: string) => void
-}) {
-  const others = markets
-    .map((m) => m.id)
-    .filter((id) => !CORE_MARKETS.includes(id))
-    .sort()
-
-  const dr15 = market?.date_range['15min']
-
-  return (
-    <>
-      <div className="view-title">Was für ein Tag ist heute?</div>
-      <div className="view-sub">
-        … und wie sind solche Tage historisch ausgegangen. Markt wählen —
-        Zwillinge folgen in Ausbaustufe 2.
-      </div>
-
-      <div className="market-row">
-        {CORE_MARKETS.filter((id) => markets.some((m) => m.id === id)).map((id) => (
-          <button
-            key={id}
-            className={`pill ${selected === id ? 'active' : ''}`}
-            onClick={() => onSelect(id)}
-          >
-            {id}
-          </button>
-        ))}
-        <select
-          value={CORE_MARKETS.includes(selected) ? '' : selected}
-          onChange={(e) => e.target.value && onSelect(e.target.value)}
-        >
-          <option value="">weitere Märkte …</option>
-          {others.map((id) => (
-            <option key={id} value={id}>
-              {id}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="stages">
-        <section className="stage">
-          <h3>
-            <span className="step">1</span>HEUTE
-          </h3>
-          {market ? (
-            <dl className="kv">
-              <dt>Markt</dt>
-              <dd>{market.name}</dd>
-              <dt>Zeitzone</dt>
-              <dd>{market.timezone}</dd>
-              <dt>Daten von</dt>
-              <dd>{fmtDate(dr15?.[0])}</dd>
-              <dt>Daten bis</dt>
-              <dd>{fmtDate(dr15?.[1])}</dd>
-              <dt>Timeframes</dt>
-              <dd>{market.timeframes.join(' · ')}</dd>
-            </dl>
-          ) : (
-            <div className="placeholder">Kein Markt gewählt.</div>
-          )}
-          <div className="placeholder" style={{ marginTop: 12 }}>
-            Hier erscheint der heutige Zustand: Anker-Kerzen, Gap, Lage vs.
-            Vortag, Events — mit Auto-Suggest als Startfilter.
-            <span className="badge-soon">Stufe 2</span>
-          </div>
-        </section>
-
-        <section className="stage">
-          <h3>
-            <span className="step">2</span>ZWILLINGE
-          </h3>
-          <div className="placeholder">
-            Die ähnlichsten historischen Tage als Karten — jede mit
-            Archetyp-Badge (Trend / V-Reversal / Whipsaw / Chop) und
-            News-Badge. Klick öffnet Intraday-Chart + Details.
-            <span className="badge-soon">Stufe 2</span>
-          </div>
-          <div className="actions">
-            <button className="btn" disabled title="Kommt in Ausbaustufe 2">
-              Zwillinge finden
-            </button>
-            <button
-              className="btn ghost"
-              disabled
-              title="Kommt mit Credits — bewusst noch inaktiv"
-            >
-              Get AI Context
-            </button>
-          </div>
-        </section>
-
-        <section className="stage">
-          <h3>
-            <span className="step">3</span>AUSGANG
-          </h3>
-          <div className="placeholder">
-            Outcome-Statistik der Zwillinge, gruppiert nach Archetyp, mit
-            Bull/Bear/Range-Quote und High/Low-Targets. Kleine Stichproben
-            werden als „nicht belastbar" markiert.
-            <span className="badge-soon">Stufe 3</span>
-          </div>
-        </section>
-      </div>
-    </>
   )
 }
 
