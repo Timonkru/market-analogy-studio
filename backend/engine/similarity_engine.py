@@ -393,9 +393,9 @@ def find_today_analogs(
     prev_day: Optional[dict],
     all_days: list[dict],
     top_n: int = 10,
-    w_pattern: float = 0.60,
+    w_pattern: float = 0.70,
     w_prev: float = 0.25,
-    w_events: float = 0.15,
+    w_events: float = 0.05,
 ) -> list[dict]:
     """
     Timons Heute-Logik (Korrektur 19.07.2026): HEUTE ist die Referenz.
@@ -405,6 +405,10 @@ def find_today_analogs(
     ersten n Kerzen). Der VORTAG dient nur als Kontext-Referenz: der Vortag
     des Kandidaten wird mit unserem Vortag verglichen. Es wird KEIN Folgetag
     gesucht — der Kandidaten-Tag selbst zeigt, wie solche Tage weiterliefen.
+
+    Events sind bewusst nur Tie-Breaker (5%): mit 15% dominierte der binaere
+    OPEX-Match die Rangliste und es kamen NUR OPEX-Freitage (Timons Befund
+    19.07.2026). Der Wochentag selbst geht NICHT in die Gewichtung ein.
 
     Rueckgabe je Treffer: candidate, cand_prev, pattern_dist, prev_dist,
     event_dist, total_score, overlap_pct, n_candles_compared.

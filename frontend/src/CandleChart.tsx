@@ -15,6 +15,8 @@ interface Props {
   title?: string
   /** Index bis zu dem die Überschneidung mit heute reicht (Markierungslinie). */
   splitIndex?: number
+  /** [von, bis) — Kerzen außerhalb (Vortag/Folgetag) werden abgeblendet. */
+  focusRange?: [number, number]
   /** compact = kleinere Beschriftung für Galerie-Karten */
   compact?: boolean
 }
@@ -44,6 +46,7 @@ export default function CandleChart({
   windows = [],
   title,
   splitIndex,
+  focusRange,
   compact = false,
 }: Props) {
   if (!candles.length) {
@@ -182,6 +185,28 @@ export default function CandleChart({
           </g>
         )}
 
+        {/* Session-Grenzen des fokussierten Tages (Vorher/Nachher-Kontext) */}
+        {focusRange && focusRange[0] > 0 && (
+          <line
+            x1={x(focusRange[0]) - step / 2}
+            x2={x(focusRange[0]) - step / 2}
+            y1={padT - 4}
+            y2={height - padB + 4}
+            stroke="var(--faint)"
+            strokeWidth={0.8}
+          />
+        )}
+        {focusRange && focusRange[1] < n && (
+          <line
+            x1={x(focusRange[1]) - step / 2}
+            x2={x(focusRange[1]) - step / 2}
+            y1={padT - 4}
+            y2={height - padB + 4}
+            stroke="var(--faint)"
+            strokeWidth={0.8}
+          />
+        )}
+
         {/* Überschneidungs-Markierung: bis hier reicht der Vergleich mit heute */}
         {splitIndex != null && splitIndex > 0 && splitIndex < n && (
           <g>
@@ -209,11 +234,13 @@ export default function CandleChart({
         {candles.map((c, i) => {
           const up = c.close >= c.open
           const col = up ? POS : NEG
-          const faded = splitIndex != null && i >= splitIndex
+          let opacity = 1
+          if (focusRange && (i < focusRange[0] || i >= focusRange[1])) opacity = 0.35
+          else if (splitIndex != null && i >= splitIndex) opacity = 0.45
           const top = y(Math.max(c.open, c.close))
           const bot = y(Math.min(c.open, c.close))
           return (
-            <g key={i} opacity={faded ? 0.45 : 1}>
+            <g key={i} opacity={opacity}>
               <line x1={x(i)} x2={x(i)} y1={y(c.high)} y2={y(c.low)} stroke={col} strokeWidth={1} />
               <rect
                 x={x(i) - bodyW / 2}

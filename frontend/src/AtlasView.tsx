@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import type { AtlasDay, AtlasResponse } from './api'
 import { getAtlas } from './api'
 import CandleChart from './CandleChart'
-import { ARCHETYPES, ARCH_LABELS, Modal, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
+import { ARCHETYPES, ARCH_LABELS, SlideshowPanel, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
 const PAGE = 24
@@ -32,12 +32,13 @@ export default function AtlasView({
   const [days, setDays] = useState<AtlasDay[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [modalDay, setModalDay] = useState<AtlasDay | null>(null)
+  const [selIdx, setSelIdx] = useState<number | null>(null)
 
   useEffect(() => {
     setData(null)
     setDays([])
     setError(null)
+    setSelIdx(null)
     setLoading(true)
     let stale = false
     getAtlas(selected, archetype, 0, PAGE)
@@ -124,13 +125,26 @@ export default function AtlasView({
         <div className="notice loading">Lade Galerie …</div>
       )}
 
+      {selIdx != null && days[selIdx] && (
+        <div className="stage wide" style={{ marginBottom: 14 }}>
+          <SlideshowPanel
+            market={selected}
+            dates={days.map((d) => d.date)}
+            index={selIdx}
+            onIndex={setSelIdx}
+            onClose={() => setSelIdx(null)}
+            renderFacts={(i) => <AtlasFacts day={days[i]} />}
+          />
+        </div>
+      )}
+
       <div className="atlas-grid">
-        {days.map((d) => (
+        {days.map((d, i) => (
           <button
             key={d.date}
-            className="atlas-card clickable"
-            onClick={() => setModalDay(d)}
-            title="Klick vergrößert"
+            className={`atlas-card clickable ${selIdx === i ? 'selected' : ''}`}
+            onClick={() => setSelIdx(selIdx === i ? null : i)}
+            title="Klick öffnet das Detail oben"
           >
             <div className="atlas-head">
               <span className="date">{fmtDate(d.date)}</span>
@@ -150,28 +164,6 @@ export default function AtlasView({
         ))}
       </div>
 
-      {modalDay && (
-        <Modal onClose={() => setModalDay(null)}>
-          <div className="modal-title">
-            {fmtDate(modalDay.date)} · {ARCH_LABELS[modalDay.archetype] ?? modalDay.archetype}{' '}
-            <span className={`chg ${pctClass(modalDay.day_change_pct)}`}>
-              {fmtPct(modalDay.day_change_pct)}
-            </span>
-          </div>
-          <CandleChart candles={modalDay.candles} height={300} />
-          <dl className="kv" style={{ marginTop: 12 }}>
-            <dt>Range</dt>
-            <dd>{fmtNum(modalDay.day_range_pct)} %</dd>
-            <dt>Gap</dt>
-            <dd>{modalDay.gap_direction !== 'No Data' ? modalDay.gap_direction : '–'}</dd>
-            <dt>Events</dt>
-            <dd>{modalDay.events_today !== 'None' ? modalDay.events_today : 'keine'}</dd>
-            <dt>Typikalität</dt>
-            <dd>{fmtNum(modalDay.typicality, 2)}</dd>
-          </dl>
-        </Modal>
-      )}
-
       {data && days.length < data.n_category && (
         <div className="actions">
           <button className="btn ghost" onClick={loadMore} disabled={loading}>
@@ -186,5 +178,24 @@ export default function AtlasView({
         Index-Cash-Sessions. Deskriptiv, kein Backtest.
       </div>
     </>
+  )
+}
+
+function AtlasFacts({ day }: { day: AtlasDay }) {
+  return (
+    <dl className="kv">
+      <dt>Archetyp</dt>
+      <dd>{ARCH_LABELS[day.archetype] ?? day.archetype}</dd>
+      <dt>Tag</dt>
+      <dd className={pctClass(day.day_change_pct)}>{fmtPct(day.day_change_pct)}</dd>
+      <dt>Range</dt>
+      <dd>{fmtNum(day.day_range_pct)} %</dd>
+      <dt>Gap</dt>
+      <dd>{day.gap_direction !== 'No Data' ? day.gap_direction : '–'}</dd>
+      <dt>Events</dt>
+      <dd>{day.events_today !== 'None' ? day.events_today : 'keine'}</dd>
+      <dt>Typikalität</dt>
+      <dd>{fmtNum(day.typicality, 2)}</dd>
+    </dl>
   )
 }

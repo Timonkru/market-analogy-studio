@@ -24,6 +24,7 @@ from schemas.responses import (
     AnchorWindow,
     ChipSuggestion,
     ConditionalRow,
+    DayContextResponse,
     ExtraMarketSnapshot,
     MatchingDay,
     OutcomeBin,
@@ -340,11 +341,70 @@ async def filter_setups(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# GET /setup-search/day-context — ein Tag mit Vorher/Nachher fuer Detail-Charts
+# ─────────────────────────────────────────────────────────────────────────────
+@router.get("/day-context", response_model=DayContextResponse)
+async def day_context(
+    market: str = Query(..., description="Markt-ID"),
+    date: str = Query(..., description="Handelstag YYYY-MM-DD"),
+    timeframe: str = Query("15min", description="'15min' oder '5min'"),
+    user: AuthUser = Depends(require_pro_access),
+):
+    """Session-Kerzen eines Tages inkl. Vortag- und Folgetag-Session —
+    fuer die Slideshow-Detailansicht (Timon 19.07.: 'vorher nachher wie
+    in einem normalen Chart') mit 15min/5min-Umschaltung."""
+    if timeframe not in ("15min", "5min"):
+        raise HTTPException(status_code=422, detail="timeframe muss 15min oder 5min sein")
+    try:
+        df = ss.load_daily_features(market)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Keine Daily-Features für {market}")
+
+    idx = df.sort_index().index
+    ts = pd.Timestamp(date)
+    pos_arr = idx.get_indexer([ts])
+    if pos_arr[0] == -1:
+        raise HTTPException(status_code=404, detail=f"{date} nicht im Korpus von {market}")
+    pos = int(pos_arr[0])
+
+    prev_date = idx[pos - 1].strftime("%Y-%m-%d") if pos > 0 else None
+    next_date = idx[pos + 1].strftime("%Y-%m-%d") if pos + 1 < len(idx) else None
+
+    row = df.loc[ts]
+
+    def _f(key: str):
+        v = row.get(key)
+        if v is None or pd.isna(v):
+            return None
+        return float(v)
+
+    arch = row.get("archetype")
+
+    return DayContextResponse(
+        market=market,
+        date=date,
+        timeframe=timeframe,
+        prev_date=prev_date,
+        next_date=next_date,
+        prev_candles=[OHLCCandle(**c) for c in
+                      (ss.load_session_candles(market, prev_date, timeframe=timeframe) if prev_date else [])],
+        day_candles=[OHLCCandle(**c) for c in ss.load_session_candles(market, date, timeframe=timeframe)],
+        next_candles=[OHLCCandle(**c) for c in
+                      (ss.load_session_candles(market, next_date, timeframe=timeframe) if next_date else [])],
+        anchor_windows=[AnchorWindow(**a) for a in ss.compute_anchor_windows(market, date, timeframe=timeframe)],
+        onr_high=_f("onr_high"),
+        onr_low=_f("onr_low"),
+        archetype=str(arch) if arch is not None and not (isinstance(arch, float) and pd.isna(arch)) else None,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # GET /setup-search/today-features
 # ─────────────────────────────────────────────────────────────────────────────
 @router.get("/today-features", response_model=TodayFeaturesResponse)
 async def today_features_endpoint(
     market: str = Query(..., description="Market ID, e.g. DAX"),
+    timeframe: str = Query("15min", description="'15min' oder '5min' (Chart-Ansicht)"),
     user: AuthUser = Depends(require_pro_access),
 ):
     """Return today's anchor candle properties + suggested auto-chips + yesterday summary."""
@@ -381,10 +441,10 @@ async def today_features_endpoint(
     today_gap_dir = "No Data"
     if payload.get("date"):
         try:
-            today_candles_raw = ss.load_session_candles(market, payload["date"], timeframe="15min")
+            today_candles_raw = ss.load_session_candles(market, payload["date"], timeframe=timeframe)
             today_labels_raw = ss.compute_candle_labels(market, today_candles_raw, payload["date"])
-            today_anchors_raw = ss.compute_anchor_windows(market, payload["date"], timeframe="15min")
-            today_counts = ss.count_session_candles(market, payload["date"], timeframe="15min")
+            today_anchors_raw = ss.compute_anchor_windows(market, payload["date"], timeframe=timeframe)
+            today_counts = ss.count_session_candles(market, payload["date"], timeframe=timeframe)
             # Pull day-level values from the last row of features
             if not df.empty:
                 last_row = df.sort_index().iloc[-1]

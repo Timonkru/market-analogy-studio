@@ -28,6 +28,7 @@ async def gallery(
     archetype: str = Query(..., description="TREND_UP | TREND_DOWN | V_REV_UP | V_REV_DOWN | WHIPSAW | CHOP | NORMAL"),
     limit: int = Query(24, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    timeframe: str = Query("15min", description="'15min' oder '5min'"),
     user: AuthUser = Depends(require_pro_access),
 ):
     if archetype not in CATS:
@@ -52,7 +53,7 @@ async def gallery(
     days: list[AtlasDay] = []
     for date, row in page.iterrows():
         date_iso = date.strftime("%Y-%m-%d")
-        candles = ss.load_session_candles(market, date_iso, timeframe="15min")
+        candles = ss.load_session_candles(market, date_iso, timeframe=timeframe)
 
         def _f(key: str) -> float | None:
             v = row.get(key)

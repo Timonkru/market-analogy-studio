@@ -15,7 +15,15 @@ import type {
 } from './api'
 import { getTodayFeatures, postAnalyzeToday } from './api'
 import CandleChart, { Sparkline } from './CandleChart'
-import { ARCH_LABELS, ArchBadge, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
+import {
+  ARCH_LABELS,
+  ArchBadge,
+  SlideshowPanel,
+  fmtDate,
+  fmtNum,
+  fmtPct,
+  pctClass,
+} from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
 
@@ -44,31 +52,29 @@ export default function HeuteView({
   const [todayF, setTodayF] = useState<TodayFeaturesResponse | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
   const [todayError, setTodayError] = useState<string | null>(null)
+  const [tf1, setTf1] = useState<'15min' | '5min'>('15min')
 
   const [analysis, setAnalysis] = useState<TodayAnalogsResponse | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState<string | null>(null)
-  const [selectedAnalog, setSelectedAnalog] = useState<TodayAnalog | null>(null)
+  const [selIdx, setSelIdx] = useState<number | null>(null)
 
   const runAnalysis = useCallback((market: string) => {
     setAnalyzing(true)
     setAnalysisError(null)
-    setSelectedAnalog(null)
+    setSelIdx(null)
     postAnalyzeToday(market)
       .then((d) => setAnalysis(d))
       .catch((e) => setAnalysisError(String(e.message ?? e)))
       .finally(() => setAnalyzing(false))
   }, [])
 
+  // Heute-Zustand (Chart folgt dem 15m/5m-Umschalter)
   useEffect(() => {
-    setTodayF(null)
     setTodayError(null)
-    setAnalysis(null)
-    setSelectedAnalog(null)
-    setAnalysisError(null)
     setTodayLoading(true)
     let stale = false
-    getTodayFeatures(selected)
+    getTodayFeatures(selected, tf1)
       .then((d) => {
         if (!stale) setTodayF(d)
       })
@@ -78,11 +84,16 @@ export default function HeuteView({
       .finally(() => {
         if (!stale) setTodayLoading(false)
       })
-    // Zwillinge automatisch suchen — kein Extra-Klick nötig (Timon 19.07.)
-    runAnalysis(selected)
     return () => {
       stale = true
     }
+  }, [selected, tf1])
+
+  // Zwillinge automatisch suchen — kein Extra-Klick nötig (Timon 19.07.)
+  useEffect(() => {
+    setTodayF(null)
+    setAnalysis(null)
+    runAnalysis(selected)
   }, [selected, runAnalysis])
 
   const others = markets
@@ -207,14 +218,29 @@ export default function HeuteView({
               )}
             </div>
 
-            <CandleChart
-              candles={todayF.today_candles}
-              onrHigh={todayF.today_onr_high}
-              onrLow={todayF.today_onr_low}
-              windows={todayF.today_anchor_windows}
-              height={210}
-              title={`${selected} · 15min · ${fmtDate(todayF.date)}`}
-            />
+            <div>
+              <div className="chart-toolbar">
+                <span className="tf-toggle">
+                  {(['15min', '5min'] as const).map((t) => (
+                    <button
+                      key={t}
+                      className={`chip toggle ${tf1 === t ? 'accent' : ''}`}
+                      onClick={() => setTf1(t)}
+                    >
+                      {t === '15min' ? '15m' : '5m'}
+                    </button>
+                  ))}
+                </span>
+              </div>
+              <CandleChart
+                candles={todayF.today_candles}
+                onrHigh={todayF.today_onr_high}
+                onrLow={todayF.today_onr_low}
+                windows={todayF.today_anchor_windows}
+                height={210}
+                title={`${selected} · ${tf1} · ${fmtDate(todayF.date)}`}
+              />
+            </div>
           </div>
         ) : null}
       </section>
@@ -241,9 +267,57 @@ export default function HeuteView({
 
         {analysis && !analyzing && (
           <>
+            {analysis.analogs[0] && (
+              <div className="hero-match">
+                <div className="hero-charts">
+                  <CandleChart
+                    candles={analysis.today_candles}
+                    height={170}
+                    title={`Heute · ${fmtDate(analysis.today.date)}`}
+                  />
+                  <CandleChart
+                    candles={analysis.analogs[0].candles}
+                    height={170}
+                    splitIndex={
+                      analysis.today_is_complete
+                        ? undefined
+                        : analysis.analogs[0].n_candles_compared
+                    }
+                    title={`Größte Überschneidung · ${fmtDate(analysis.analogs[0].date)} · ${fmtNum(
+                      analysis.analogs[0].overlap_pct,
+                      1,
+                    )} %`}
+                  />
+                </div>
+                <div className="hero-facts">
+                  <div className="hero-line">
+                    <span className="rank">#1</span>
+                    <strong>{fmtDate(analysis.analogs[0].date)}</strong>
+                    <ArchBadge archetype={analysis.analogs[0].archetype} />
+                    <span className="sim">
+                      {fmtNum(analysis.analogs[0].overlap_pct, 1)} % Überschneidung
+                    </span>
+                    <span
+                      className={`next ${pctClass(
+                        analysis.today_is_complete
+                          ? analysis.analogs[0].day_change_pct
+                          : analysis.analogs[0].rest_change_pct,
+                      )}`}
+                    >
+                      {analysis.today_is_complete
+                        ? `Tag ${fmtPct(analysis.analogs[0].day_change_pct)}`
+                        : `Rest ${fmtPct(analysis.analogs[0].rest_change_pct)}`}
+                    </span>
+                    <button className="btn ghost small" onClick={() => setSelIdx(0)}>
+                      Detail mit Vorher/Nachher →
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="twin-meta">
-              {analysis.analogs.length} Tage mit der größten Überschneidung zu{' '}
-              <strong>{fmtDate(analysis.today.date)}</strong>
+              die {analysis.analogs.length} ähnlichsten Tage
               <button
                 className="btn ghost small"
                 onClick={() => runAnalysis(selected)}
@@ -261,13 +335,11 @@ export default function HeuteView({
             </div>
 
             <div className="twin-strip">
-              {analysis.analogs.map((t) => (
+              {analysis.analogs.map((t, i) => (
                 <button
                   key={t.rank}
-                  className={`twin-card ${selectedAnalog?.rank === t.rank ? 'selected' : ''}`}
-                  onClick={() =>
-                    setSelectedAnalog(selectedAnalog?.rank === t.rank ? null : t)
-                  }
+                  className={`twin-card ${selIdx === i ? 'selected' : ''}`}
+                  onClick={() => setSelIdx(selIdx === i ? null : i)}
                 >
                   <div className="twin-head">
                     <span className="rank">#{t.rank}</span>
@@ -276,7 +348,9 @@ export default function HeuteView({
                   <ArchBadge archetype={t.archetype} />
                   <Sparkline
                     values={t.closes_normalized}
-                    splitIndex={t.n_candles_compared}
+                    splitIndex={
+                      analysis.today_is_complete ? undefined : t.n_candles_compared
+                    }
                   />
                   <div className="twin-foot">
                     <span className="sim">{fmtNum(t.overlap_pct, 1)} % Überschn.</span>
@@ -297,73 +371,32 @@ export default function HeuteView({
               ))}
             </div>
             <div className="hint-line">
-              Karte anklicken für Intraday-Detail. Gestrichelte Linie = bis hier
-              reicht die Überschneidung mit heute; dahinter zeigt der Tag, wie es
-              damals weiterging.
+              Karte anklicken öffnet das Detail mit Vortag/Folgetag-Kontext und
+              15m/5m-Umschaltung.
+              {!analysis.today_is_complete &&
+                ' Gestrichelte Linie = bis hier reicht die Überschneidung mit heute.'}
             </div>
 
-            {selectedAnalog && (
-              <div className="twin-detail">
-                <div className="detail-charts">
-                  <CandleChart
-                    candles={selectedAnalog.candles}
-                    height={220}
-                    splitIndex={selectedAnalog.n_candles_compared}
-                    title={`Zwilling · ${fmtDate(selectedAnalog.date)}${
-                      selectedAnalog.archetype
-                        ? ` · ${ARCH_LABELS[selectedAnalog.archetype] ?? selectedAnalog.archetype}`
-                        : ''
-                    }`}
+            {selIdx != null && analysis.analogs[selIdx] && (
+              <SlideshowPanel
+                market={selected}
+                dates={analysis.analogs.map((t) => t.date)}
+                index={selIdx}
+                onIndex={setSelIdx}
+                onClose={() => setSelIdx(null)}
+                splitFor={
+                  analysis.today_is_complete
+                    ? undefined
+                    : (i) => analysis.analogs[i]?.n_candles_compared
+                }
+                renderFacts={(i) => (
+                  <AnalogFacts
+                    t={analysis.analogs[i]}
+                    complete={analysis.today_is_complete}
+                    onOpenAtlas={onOpenAtlas}
                   />
-                </div>
-                <div className="detail-facts">
-                  <dl className="kv">
-                    <dt>Überschneidung</dt>
-                    <dd>{fmtNum(selectedAnalog.overlap_pct, 1)} %</dd>
-                    <dt>Vortag-Ähnlichkeit</dt>
-                    <dd>{fmtNum(selectedAnalog.prev_similarity_pct, 1)} %</dd>
-                    <dt>Gap</dt>
-                    <dd className={pctClass(selectedAnalog.features.gap_pct)}>
-                      {fmtPct(selectedAnalog.features.gap_pct)}
-                    </dd>
-                    <dt>Tag gesamt</dt>
-                    <dd className={pctClass(selectedAnalog.day_change_pct)}>
-                      {fmtPct(selectedAnalog.day_change_pct)}
-                    </dd>
-                    <dt>Range</dt>
-                    <dd>{fmtNum(selectedAnalog.features.range_pct)} %</dd>
-                    {!analysis.today_is_complete && (
-                      <>
-                        <dt>Rest ab „jetzt"</dt>
-                        <dd className={pctClass(selectedAnalog.rest_change_pct)}>
-                          {fmtPct(selectedAnalog.rest_change_pct)}
-                        </dd>
-                        <dt>Rest Hoch/Tief</dt>
-                        <dd>
-                          {fmtPct(selectedAnalog.rest_high_pct)} /{' '}
-                          {fmtPct(selectedAnalog.rest_low_pct)}
-                        </dd>
-                      </>
-                    )}
-                    <dt>Events</dt>
-                    <dd>
-                      {selectedAnalog.features.events.length
-                        ? selectedAnalog.features.events.join(', ')
-                        : 'keine'}
-                    </dd>
-                  </dl>
-                  {selectedAnalog.archetype && (
-                    <div className="actions" style={{ marginTop: 12 }}>
-                      <button
-                        className="btn ghost small"
-                        onClick={() => onOpenAtlas(selectedAnalog.archetype!)}
-                      >
-                        alle {ARCH_LABELS[selectedAnalog.archetype] ?? ''}-Tage im Atlas →
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+                )}
+              />
             )}
           </>
         )}
@@ -392,6 +425,52 @@ export default function HeuteView({
           <OutcomePanel analysis={analysis} onOpenAtlas={onOpenAtlas} />
         )}
       </section>
+    </>
+  )
+}
+
+function AnalogFacts({
+  t,
+  complete,
+  onOpenAtlas,
+}: {
+  t: TodayAnalog
+  complete: boolean
+  onOpenAtlas: (archetype: string) => void
+}) {
+  return (
+    <>
+      <dl className="kv">
+        <dt>Überschneidung</dt>
+        <dd>{fmtNum(t.overlap_pct, 1)} %</dd>
+        <dt>Vortag-Ähnlichkeit</dt>
+        <dd>{fmtNum(t.prev_similarity_pct, 1)} %</dd>
+        <dt>Gap</dt>
+        <dd className={pctClass(t.features.gap_pct)}>{fmtPct(t.features.gap_pct)}</dd>
+        <dt>Tag gesamt</dt>
+        <dd className={pctClass(t.day_change_pct)}>{fmtPct(t.day_change_pct)}</dd>
+        <dt>Range</dt>
+        <dd>{fmtNum(t.features.range_pct)} %</dd>
+        {!complete && (
+          <>
+            <dt>Rest ab „jetzt"</dt>
+            <dd className={pctClass(t.rest_change_pct)}>{fmtPct(t.rest_change_pct)}</dd>
+            <dt>Rest Hoch/Tief</dt>
+            <dd>
+              {fmtPct(t.rest_high_pct)} / {fmtPct(t.rest_low_pct)}
+            </dd>
+          </>
+        )}
+        <dt>Events</dt>
+        <dd>{t.features.events.length ? t.features.events.join(', ') : 'keine'}</dd>
+      </dl>
+      {t.archetype && (
+        <div className="actions" style={{ marginTop: 12 }}>
+          <button className="btn ghost small" onClick={() => onOpenAtlas(t.archetype!)}>
+            alle {ARCH_LABELS[t.archetype] ?? ''}-Tage im Atlas →
+          </button>
+        </div>
+      )}
     </>
   )
 }

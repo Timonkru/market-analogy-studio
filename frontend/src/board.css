@@ -588,6 +588,61 @@ button.atlas-card.clickable {
 }
 button.atlas-card.clickable:hover { border-color: var(--accent); }
 
+/* ---------- Slideshow-Detail (einheitliches Klickverhalten) ---------- */
+.slide-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  padding: 14px;
+  margin-top: 14px;
+}
+.slide-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.slide-head .spacer { flex: 1; }
+.slide-pos { font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
+.slide-title { font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+.tf-toggle { display: inline-flex; gap: 6px; }
+.modal-close.static { position: static; }
+
+.slide-body { display: grid; grid-template-columns: 1fr 250px; gap: 18px; }
+@media (max-width: 1000px) { .slide-body { grid-template-columns: 1fr; } }
+.slide-chart { min-width: 0; }
+
+button.atlas-card.clickable.selected { border-color: var(--accent); background: var(--accent-dim); }
+
+/* ---------- Hero-Match (Dashboard-Kopf der Heute-Ansicht) ---------- */
+.hero-match {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  padding: 14px;
+  margin-bottom: 14px;
+}
+.hero-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .hero-charts { grid-template-columns: 1fr; } }
+.hero-facts { margin-top: 8px; }
+.hero-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.hero-line .rank { color: var(--accent); font-family: var(--mono); }
+.hero-line .sim { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.hero-line .next { font-family: var(--mono); font-size: 12px; }
+
+.chart-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
 /* ---------- Footer ---------- */
 .footer {
   grid-area: footer;

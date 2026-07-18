@@ -390,6 +390,24 @@ class TodayAnalogsResponse(BaseModel):
     computed_at: str
 
 
+# ─── Tages-Kontext (Vorher/Nachher-Chart, Slideshow-Detail) ─────────────────
+
+class DayContextResponse(BaseModel):
+    """Ein Handelstag mit Vortag- und Folgetag-Session für den Kontext-Chart."""
+    market: str
+    date: str
+    timeframe: str
+    prev_date: str | None = None
+    next_date: str | None = None
+    prev_candles: list[OHLCCandle] = []
+    day_candles: list[OHLCCandle] = []
+    next_candles: list[OHLCCandle] = []
+    anchor_windows: list[AnchorWindow] = []
+    onr_high: float | None = None
+    onr_low: float | None = None
+    archetype: str | None = None
+
+
 # ─── Atlas (Archetyp-Galerie) ────────────────────────────────────────────────
 
 class AtlasDay(BaseModel):

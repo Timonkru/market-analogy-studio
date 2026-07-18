@@ -172,10 +172,12 @@ export function getMarkets(): Promise<{ markets: MarketInfo[] }> {
   return fetch('/api/markets').then(jsonOrThrow)
 }
 
-export function getTodayFeatures(market: string): Promise<TodayFeaturesResponse> {
-  return fetch(`/api/setup-search/today-features?market=${encodeURIComponent(market)}`).then(
-    jsonOrThrow,
-  )
+export function getTodayFeatures(
+  market: string,
+  timeframe: '15min' | '5min' = '15min',
+): Promise<TodayFeaturesResponse> {
+  const p = new URLSearchParams({ market, timeframe })
+  return fetch(`/api/setup-search/today-features?${p}`).then(jsonOrThrow)
 }
 
 // ─── Heute-Analogie (heutiger Tag = Referenz) ───────────────────────────────
@@ -404,6 +406,32 @@ export function getAtlas(
     limit: String(limit),
   })
   return fetch(`/api/atlas/gallery?${p}`).then(jsonOrThrow)
+}
+
+// ─── Tages-Kontext (Slideshow-Detail mit Vorher/Nachher + 15m/5m) ───────────
+
+export interface DayContextResponse {
+  market: string
+  date: string
+  timeframe: string
+  prev_date: string | null
+  next_date: string | null
+  prev_candles: OHLCCandle[]
+  day_candles: OHLCCandle[]
+  next_candles: OHLCCandle[]
+  anchor_windows: AnchorWindow[]
+  onr_high: number | null
+  onr_low: number | null
+  archetype: string | null
+}
+
+export function getDayContext(
+  market: string,
+  date: string,
+  timeframe: '15min' | '5min',
+): Promise<DayContextResponse> {
+  const p = new URLSearchParams({ market, date, timeframe })
+  return fetch(`/api/setup-search/day-context?${p}`).then(jsonOrThrow)
 }
 
 export function postAnalyze(opts: {

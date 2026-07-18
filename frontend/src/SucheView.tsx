@@ -20,7 +20,7 @@ import {
   ARCHETYPES,
   ARCH_LABELS,
   ArchBadge,
-  Modal,
+  SlideshowPanel,
   fmtDate,
   fmtNum,
   fmtPct,
@@ -79,7 +79,7 @@ export default function SucheView({
   const [searching, setSearching] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
-  const [modalDay, setModalDay] = useState<MatchingDay | null>(null)
+  const [selIdx, setSelIdx] = useState<number | null>(null)
 
   useEffect(() => {
     if (presetArchetypes) {
@@ -95,7 +95,7 @@ export default function SucheView({
     setChips([])
     setResult(null)
     setDays([])
-    setModalDay(null)
+    setSelIdx(null)
     getAnchors(selected)
       .then((a) => {
         setAnchors(a)
@@ -141,7 +141,7 @@ export default function SucheView({
   const runSearch = () => {
     setSearching(true)
     setSearchError(null)
-    setModalDay(null)
+    setSelIdx(null)
     postFilter(query(0))
       .then((r) => {
         setResult(r)
@@ -344,6 +344,20 @@ export default function SucheView({
             </section>
           )}
 
+          {selIdx != null && days[selIdx] && (
+            <section className="stage wide">
+              <h3>DETAIL</h3>
+              <SlideshowPanel
+                market={selected}
+                dates={days.map((d) => d.date)}
+                index={selIdx}
+                onIndex={setSelIdx}
+                onClose={() => setSelIdx(null)}
+                renderFacts={(i) => <DayFacts day={days[i]} />}
+              />
+            </section>
+          )}
+
           <section className="stage wide">
             <h3>
               TREFFER{' '}
@@ -356,7 +370,7 @@ export default function SucheView({
             ) : (
               <>
                 <div className="atlas-grid">
-                  {days.map((d) => {
+                  {days.map((d, i) => {
                     const chg =
                       d.day_open && d.day_close
                         ? ((d.day_close - d.day_open) / d.day_open) * 100
@@ -364,9 +378,9 @@ export default function SucheView({
                     return (
                       <button
                         key={d.date}
-                        className="atlas-card clickable"
-                        onClick={() => setModalDay(d)}
-                        title="Klick vergrößert"
+                        className={`atlas-card clickable ${selIdx === i ? 'selected' : ''}`}
+                        onClick={() => setSelIdx(selIdx === i ? null : i)}
+                        title="Klick öffnet das Detail oben"
                       >
                         <div className="atlas-head">
                           <span className="date">{fmtDate(d.date)}</span>
@@ -401,50 +415,34 @@ export default function SucheView({
         </>
       )}
 
-      {modalDay && (
-        <Modal onClose={() => setModalDay(null)}>
-          <DayDetail day={modalDay} />
-        </Modal>
-      )}
     </>
   )
 }
 
-function DayDetail({ day }: { day: MatchingDay }) {
+function DayFacts({ day }: { day: MatchingDay }) {
   const chg =
     day.day_open && day.day_close ? ((day.day_close - day.day_open) / day.day_open) * 100 : null
   return (
-    <>
-      <div className="modal-title">
-        {fmtDate(day.date)} <ArchBadge archetype={day.archetype} />{' '}
-        <span className={`chg ${pctClass(chg)}`}>{fmtPct(chg)}</span>
-      </div>
-      <CandleChart
-        candles={day.candles}
-        windows={day.anchor_windows}
-        onrHigh={day.onr_high}
-        onrLow={day.onr_low}
-        height={300}
-      />
-      <dl className="kv" style={{ marginTop: 12 }}>
-        <dt>Open / Close</dt>
-        <dd>
-          {fmtNum(day.day_open)} / {fmtNum(day.day_close)}
-        </dd>
-        <dt>Gap</dt>
-        <dd className={pctClass(day.gap_pct)}>
-          {day.gap_direction && day.gap_direction !== 'No Data'
-            ? `${day.gap_direction} (${fmtPct(day.gap_pct)})`
-            : '–'}
-        </dd>
-        <dt>ONR</dt>
-        <dd>
-          {fmtNum(day.onr_low)} – {fmtNum(day.onr_high)}
-        </dd>
-        <dt>Events</dt>
-        <dd>{day.events_today !== 'None' ? day.events_today : 'keine'}</dd>
-      </dl>
-    </>
+    <dl className="kv">
+      <dt>Tag</dt>
+      <dd className={pctClass(chg)}>{fmtPct(chg)}</dd>
+      <dt>Open / Close</dt>
+      <dd>
+        {fmtNum(day.day_open)} / {fmtNum(day.day_close)}
+      </dd>
+      <dt>Gap</dt>
+      <dd className={pctClass(day.gap_pct)}>
+        {day.gap_direction && day.gap_direction !== 'No Data'
+          ? `${day.gap_direction} (${fmtPct(day.gap_pct)})`
+          : '–'}
+      </dd>
+      <dt>ONR</dt>
+      <dd>
+        {fmtNum(day.onr_low)} – {fmtNum(day.onr_high)}
+      </dd>
+      <dt>Events</dt>
+      <dd>{day.events_today !== 'None' ? day.events_today : 'keine'}</dd>
+    </dl>
   )
 }
 

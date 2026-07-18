@@ -3,7 +3,10 @@
  * Ein Ort für alles, was in allen Zugängen gleich aussehen muss.
  */
 
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { DayContextResponse } from './api'
+import { getDayContext } from './api'
+import CandleChart from './CandleChart'
 
 export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 
@@ -55,6 +58,128 @@ export function fmtPct(v: number | null | undefined, digits = 2): string {
 export function pctClass(v: number | null | undefined): string {
   if (v == null || isNaN(v) || Math.abs(v) < 0.005) return ''
   return v > 0 ? 'pos' : 'neg'
+}
+
+/**
+ * Slideshow-Detail (einheitliches Klickverhalten aller Zugänge):
+ * schiebt sich inline ein, zeigt den Tag MIT Vortag/Folgetag-Kontext
+ * (abgeblendet, Session-Grenzlinien), 15m/5m-Umschaltung, ◀ ▶-Navigation.
+ */
+export function SlideshowPanel({
+  market,
+  dates,
+  index,
+  onIndex,
+  onClose,
+  splitFor,
+  renderFacts,
+}: {
+  market: string
+  dates: string[]
+  index: number
+  onIndex: (i: number) => void
+  onClose: () => void
+  /** „jetzt"-Linie: Überschneidungs-Kerzenzahl (15min) je Index — nur live. */
+  splitFor?: (i: number) => number | undefined
+  renderFacts?: (i: number) => ReactNode
+}) {
+  const [tf, setTf] = useState<'15min' | '5min'>('15min')
+  const [ctx, setCtx] = useState<DayContextResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const date = dates[index]
+
+  useEffect(() => {
+    if (!date) return
+    let stale = false
+    setLoading(true)
+    setError(null)
+    getDayContext(market, date, tf)
+      .then((d) => !stale && setCtx(d))
+      .catch((e) => !stale && setError(String(e.message ?? e)))
+      .finally(() => !stale && setLoading(false))
+    return () => {
+      stale = true
+    }
+  }, [market, date, tf])
+
+  const candles = ctx ? [...ctx.prev_candles, ...ctx.day_candles, ...ctx.next_candles] : []
+  const focusRange: [number, number] | undefined = ctx
+    ? [ctx.prev_candles.length, ctx.prev_candles.length + ctx.day_candles.length]
+    : undefined
+  const split15 = splitFor?.(index)
+  const splitAbs =
+    ctx && split15 != null
+      ? ctx.prev_candles.length + (tf === '5min' ? split15 * 3 : split15)
+      : undefined
+
+  return (
+    <div className="slide-panel">
+      <div className="slide-head">
+        <button
+          className="btn ghost small"
+          onClick={() => onIndex(index - 1)}
+          disabled={index <= 0}
+        >
+          ◀
+        </button>
+        <span className="slide-pos">
+          {index + 1} / {dates.length}
+        </span>
+        <button
+          className="btn ghost small"
+          onClick={() => onIndex(index + 1)}
+          disabled={index >= dates.length - 1}
+        >
+          ▶
+        </button>
+        <span className="slide-title">
+          {fmtDate(date)}
+          {ctx?.archetype && <ArchBadge archetype={ctx.archetype} />}
+        </span>
+        <span className="spacer" />
+        <span className="tf-toggle">
+          {(['15min', '5min'] as const).map((t) => (
+            <button
+              key={t}
+              className={`chip toggle ${tf === t ? 'accent' : ''}`}
+              onClick={() => setTf(t)}
+            >
+              {t === '15min' ? '15m' : '5m'}
+            </button>
+          ))}
+        </span>
+        <button className="modal-close static" onClick={onClose} title="schließen">
+          ×
+        </button>
+      </div>
+
+      <div className="slide-body">
+        <div className="slide-chart">
+          {error ? (
+            <div className="notice">Chart nicht ladbar: {error}</div>
+          ) : !ctx || loading ? (
+            <div className="chart-empty">lade {tf} …</div>
+          ) : (
+            <CandleChart
+              candles={candles}
+              focusRange={focusRange}
+              splitIndex={splitAbs}
+              onrHigh={ctx.onr_high}
+              onrLow={ctx.onr_low}
+              windows={ctx.anchor_windows}
+              height={260}
+              title={`${ctx.prev_date ? `${fmtDate(ctx.prev_date)}  ·  ` : ''}${fmtDate(
+                ctx.date,
+              )}${ctx.next_date ? `  ·  ${fmtDate(ctx.next_date)}` : ''}`}
+            />
+          )}
+        </div>
+        {renderFacts && <div className="slide-facts">{renderFacts(index)}</div>}
+      </div>
+    </div>
+  )
 }
 
 /** Einfaches Overlay-Modal (Chart-Vergrößerung überall). */
