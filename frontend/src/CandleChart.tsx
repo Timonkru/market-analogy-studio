@@ -19,6 +19,9 @@ interface Props {
   splitIndex?: number
   /** [von, bis) — Kerzen außerhalb (Vortag/Folgetag) werden abgeblendet. */
   focusRange?: [number, number]
+  /** Kerzen ab diesem Index NICHT zeichnen (Training: verdeckter Rest),
+   *  Chart-Fläche und Zeitachse bleiben aber auf voller Tageslänge. */
+  hideFrom?: number
   /** compact = kleinere Beschriftung für Galerie-Karten */
   compact?: boolean
   /** Zoom + Pan aktivieren (für Detail-/Hero-Charts) */
@@ -52,6 +55,7 @@ export default function CandleChart({
   title,
   splitIndex,
   focusRange,
+  hideFrom,
   compact = false,
   interactive = false,
 }: Props) {
@@ -111,8 +115,11 @@ export default function CandleChart({
   const step = (width - padL - padR) / n
   const bodyW = Math.max(1.5, Math.min(step * 0.62, step - 1))
 
-  let lo = Math.min(...vis.map((c) => c.low))
-  let hi = Math.max(...vis.map((c) => c.high))
+  // Y-Skala nur aus den tatsächlich gezeichneten Kerzen
+  const drawn = hideFrom != null ? vis.filter((_, li) => li + i0 < hideFrom) : vis
+  const scaleBase = drawn.length ? drawn : vis
+  let lo = Math.min(...scaleBase.map((c) => c.low))
+  let hi = Math.max(...scaleBase.map((c) => c.high))
   // ONR nur in die Skala zwingen, wenn nicht gezoomt ist
   if (!view && onrHigh != null) hi = Math.max(hi, onrHigh)
   if (!view && onrLow != null) lo = Math.min(lo, onrLow)
@@ -331,6 +338,7 @@ export default function CandleChart({
         )}
 
         {vis.map((c, i) => {
+          if (hideFrom != null && i + i0 >= hideFrom) return null
           const up = c.close >= c.open
           const col = up ? POS : NEG
           let opacity = 1

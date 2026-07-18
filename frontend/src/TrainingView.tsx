@@ -139,14 +139,15 @@ export default function TrainingView({
         {round && (
           <>
             <CandleChart
-              candles={revealed ? round.candles : round.candles.slice(0, round.cut_index)}
+              candles={round.candles}
+              hideFrom={revealed ? undefined : round.cut_index}
               height={260}
               interactive={revealed}
               splitIndex={revealed ? round.cut_index : undefined}
               title={
                 revealed
                   ? `${round.market} · ${fmtDate(round.date)}`
-                  : `${round.market} · bis Ende der 7. Kerze`
+                  : `${round.market} · bis Ende der 7. Kerze — der Rest ist verdeckt`
               }
             />
 
