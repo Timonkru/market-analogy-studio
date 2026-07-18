@@ -90,17 +90,23 @@ def _onr_candles(market: str, date_iso: str, prev_date_iso: str | None) -> list[
     ]
 
 
-def _base_rates(market: str) -> TrainingBaseRates:
-    """Klassenverteilung über den ganzen Korpus, gecacht je Parquet-Stand."""
+def _base_rates(market: str, years: float = 0) -> TrainingBaseRates:
+    """Klassenverteilung im GEZOGENEN Zeitraum (Benchmark muss zum Stichproben-
+    raum passen), gecacht je (Parquet-Stand, Zeitraum)."""
     df = ss.read_parquet_cached(ss.PROCESSED_DIR / f"{market}_15min.parquet")
     sess = ss.MARKET_SESSION.get(market)
     if df is None or df.empty or sess is None:
         raise HTTPException(status_code=404, detail=f"Keine Daten für {market}")
 
-    key = len(df)
-    hit = _BASE_RATES_CACHE.get(market)
+    key = (len(df), years)
+    cache_key = (market, years)
+    hit = _BASE_RATES_CACHE.get(cache_key)
     if hit and hit[0] == key:
         return hit[1]
+
+    if years > 0:
+        cutoff = df.index.max() - pd.Timedelta(days=int(years * 365.25))
+        df = df[df.index >= cutoff]
 
     loc = df.tz_convert(sess["tz"])
     t = loc.index
@@ -125,24 +131,40 @@ def _base_rates(market: str) -> TrainingBaseRates:
         short_pct=round(100 * counts["S"] / max(n, 1), 1),
         chop_pct=round(100 * counts["C"] / max(n, 1), 1),
     )
-    _BASE_RATES_CACHE[market] = (key, rates)
+    _BASE_RATES_CACHE[cache_key] = (key, rates)
     return rates
 
 
 @router.get("/round", response_model=TrainingRoundResponse)
 async def training_round(
     market: str = Query(..., description="Markt-ID, z. B. DAX"),
+    years: float = Query(
+        0,
+        ge=0,
+        le=30,
+        description="Nur Tage aus den letzten N Jahren ziehen (0 = ganzer Korpus). "
+        "Timons Punkt 19.07.: alte Kursniveaus trainieren das Auge nicht.",
+    ),
     user: AuthUser = Depends(require_pro_access),
 ):
-    """Zufälliger testbarer Tag (uniform über den Korpus) + Test-Wahrheit."""
+    """Zufälliger testbarer Tag (uniform über den Zeitraum) + Test-Wahrheit."""
     try:
         fdf = ss.load_daily_features(market)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"Keine Daily-Features für {market}")
 
+    if years > 0 and len(fdf) > 0:
+        # Cut relativ zum JÜNGSTEN Datenpunkt, nicht zu "heute" — sonst wäre
+        # der Zeitraum bei veralteten Daten stillschweigend leer.
+        cutoff = fdf.index.max() - pd.Timedelta(days=int(years * 365.25))
+        fdf = fdf[fdf.index >= cutoff]
+
     dates = [d for d in fdf.index if not pd.isna(fdf.loc[d].get("day_open"))]
     if len(dates) < 30:
-        raise HTTPException(status_code=400, detail="Zu wenig Handelstage")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Zu wenig Handelstage im gewählten Zeitraum ({len(dates)})",
+        )
 
     # Bis zu 12 Versuche, einen testbaren Tag zu ziehen (kurze Sessions raus)
     for _ in range(12):
@@ -192,7 +214,7 @@ async def training_round(
             day_change_pct=round(chg, 4) if chg is not None else None,
             gap_direction=str(gap) if gap is not None and not pd.isna(gap) else "No Data",
             events_today=str(events) if events is not None and not (isinstance(events, float) and pd.isna(events)) else "None",
-            base_rates=_base_rates(market),
+            base_rates=_base_rates(market, years),
         )
 
     raise HTTPException(status_code=500, detail="Kein testbarer Tag gefunden (12 Versuche)")

@@ -205,14 +205,31 @@ export function Modal({
 
 // ─── Training-Stats (localStorage — lokal, kein Backend-Zustand) ────────────
 
+export interface MarketStat {
+  total: number
+  correct: number
+  /** Treffer je Wahrheits-Klasse: wo ist das Auge gut, wo nicht */
+  byTruth: Record<string, { total: number; correct: number }>
+}
+
 export interface TrainingStats {
   total: number
   correct: number
   streak: number
   bestStreak: number
+  /** Markt-ID → Statistik (Timon 19.07.: „wo ist mein Auge gut") */
+  byMarket: Record<string, MarketStat>
 }
 
 const TRAINING_KEY = 'mas-training-stats'
+
+const emptyStats = (): TrainingStats => ({
+  total: 0,
+  correct: 0,
+  streak: 0,
+  bestStreak: 0,
+  byMarket: {},
+})
 
 export function loadTrainingStats(): TrainingStats {
   try {
@@ -224,16 +241,53 @@ export function loadTrainingStats(): TrainingStats {
         correct: s.correct ?? 0,
         streak: s.streak ?? 0,
         bestStreak: s.bestStreak ?? 0,
+        byMarket: s.byMarket ?? {},
       }
     }
   } catch {
     /* defekter Eintrag → frisch starten */
   }
-  return { total: 0, correct: 0, streak: 0, bestStreak: 0 }
+  return emptyStats()
 }
 
 export function saveTrainingStats(s: TrainingStats) {
   localStorage.setItem(TRAINING_KEY, JSON.stringify(s))
+}
+
+export function resetTrainingStats(): TrainingStats {
+  const s = emptyStats()
+  saveTrainingStats(s)
+  return s
+}
+
+/** Eine beantwortete Runde einbuchen (gesamt + je Markt + je Klasse). */
+export function recordAnswer(
+  prev: TrainingStats,
+  market: string,
+  truth: string,
+  correct: boolean,
+): TrainingStats {
+  const m: MarketStat = prev.byMarket[market]
+    ? {
+        total: prev.byMarket[market].total,
+        correct: prev.byMarket[market].correct,
+        byTruth: { ...prev.byMarket[market].byTruth },
+      }
+    : { total: 0, correct: 0, byTruth: {} }
+
+  m.total += 1
+  m.correct += correct ? 1 : 0
+  const t = m.byTruth[truth] ?? { total: 0, correct: 0 }
+  m.byTruth[truth] = { total: t.total + 1, correct: t.correct + (correct ? 1 : 0) }
+
+  const streak = correct ? prev.streak + 1 : 0
+  return {
+    total: prev.total + 1,
+    correct: prev.correct + (correct ? 1 : 0),
+    streak,
+    bestStreak: Math.max(prev.bestStreak, streak),
+    byMarket: { ...prev.byMarket, [market]: m },
+  }
 }
 
 /** Archetyp-Badge — dezente Outline, Richtung über Glyphe, kein Farbregen. */

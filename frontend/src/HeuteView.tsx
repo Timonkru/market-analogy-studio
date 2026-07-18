@@ -220,7 +220,7 @@ export default function HeuteView({
                 </div>
               )}
 
-              <TrainingStatsBox onOpenTraining={onOpenTraining} />
+              <TrainingStatsBox market={selected} onOpenTraining={onOpenTraining} />
             </div>
 
             <div>
@@ -249,6 +249,11 @@ export default function HeuteView({
             </div>
 
             <div>
+              {/* Platzhalter-Zeile = gleiche Hoehe wie die 15m/5m-Toolbar
+                  links, damit beide Charts auf einer Linie starten. */}
+              <div className="chart-toolbar">
+                <span className="toolbar-spacer" />
+              </div>
               {analysis?.analogs[0] ? (
                 <>
                   <CandleChart
@@ -428,8 +433,15 @@ export default function HeuteView({
   )
 }
 
-function TrainingStatsBox({ onOpenTraining }: { onOpenTraining: () => void }) {
+function TrainingStatsBox({
+  market,
+  onOpenTraining,
+}: {
+  market: string
+  onOpenTraining: () => void
+}) {
   const s = loadTrainingStats()
+  const m = s.byMarket[market]
   return (
     <div className="training-slot" style={{ marginTop: 14 }}>
       <div className="block-label">TRAINING</div>
@@ -439,7 +451,13 @@ function TrainingStatsBox({ onOpenTraining }: { onOpenTraining: () => void }) {
         </div>
       ) : (
         <dl className="kv">
-          <dt>Quote</dt>
+          <dt>{market}</dt>
+          <dd>
+            {m && m.total > 0
+              ? `${fmtNum((100 * m.correct) / m.total, 1)} % (${m.correct}/${m.total})`
+              : 'noch nicht geübt'}
+          </dd>
+          <dt>Gesamt</dt>
           <dd>
             {fmtNum((100 * s.correct) / s.total, 1)} % ({s.correct}/{s.total})
           </dd>

@@ -464,8 +464,12 @@ export interface TrainingRoundResponse {
   base_rates: TrainingBaseRates
 }
 
-export function getTrainingRound(market: string): Promise<TrainingRoundResponse> {
-  return fetch(`/api/training/round?market=${encodeURIComponent(market)}`).then(jsonOrThrow)
+export function getTrainingRound(
+  market: string,
+  years = 0,
+): Promise<TrainingRoundResponse> {
+  const p = new URLSearchParams({ market, years: String(years) })
+  return fetch(`/api/training/round?${p}`).then(jsonOrThrow)
 }
 
 export function postAnalyze(opts: {
