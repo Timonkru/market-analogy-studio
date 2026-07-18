@@ -203,6 +203,39 @@ export function Modal({
   )
 }
 
+// ─── Training-Stats (localStorage — lokal, kein Backend-Zustand) ────────────
+
+export interface TrainingStats {
+  total: number
+  correct: number
+  streak: number
+  bestStreak: number
+}
+
+const TRAINING_KEY = 'mas-training-stats'
+
+export function loadTrainingStats(): TrainingStats {
+  try {
+    const raw = localStorage.getItem(TRAINING_KEY)
+    if (raw) {
+      const s = JSON.parse(raw)
+      return {
+        total: s.total ?? 0,
+        correct: s.correct ?? 0,
+        streak: s.streak ?? 0,
+        bestStreak: s.bestStreak ?? 0,
+      }
+    }
+  } catch {
+    /* defekter Eintrag → frisch starten */
+  }
+  return { total: 0, correct: 0, streak: 0, bestStreak: 0 }
+}
+
+export function saveTrainingStats(s: TrainingStats) {
+  localStorage.setItem(TRAINING_KEY, JSON.stringify(s))
+}
+
 /** Archetyp-Badge — dezente Outline, Richtung über Glyphe, kein Farbregen. */
 export function ArchBadge({
   archetype,

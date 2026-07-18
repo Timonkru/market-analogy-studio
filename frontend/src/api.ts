@@ -434,6 +434,36 @@ export function getDayContext(
   return fetch(`/api/setup-search/day-context?${p}`).then(jsonOrThrow)
 }
 
+// ─── Training ───────────────────────────────────────────────────────────────
+
+export interface TrainingBaseRates {
+  n: number
+  long_n: number
+  short_n: number
+  chop_n: number
+  long_pct: number
+  short_pct: number
+  chop_pct: number
+}
+
+export interface TrainingRoundResponse {
+  market: string
+  date: string
+  weekday: number
+  candles: OHLCCandle[]
+  cut_index: number
+  truth: string
+  archetype: string | null
+  day_change_pct: number | null
+  gap_direction: string
+  events_today: string
+  base_rates: TrainingBaseRates
+}
+
+export function getTrainingRound(market: string): Promise<TrainingRoundResponse> {
+  return fetch(`/api/training/round?market=${encodeURIComponent(market)}`).then(jsonOrThrow)
+}
+
 export function postAnalyze(opts: {
   market: string
   reference_date?: string | null

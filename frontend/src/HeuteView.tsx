@@ -22,6 +22,7 @@ import {
   fmtDate,
   fmtNum,
   fmtPct,
+  loadTrainingStats,
   pctClass,
 } from './shared'
 
@@ -43,11 +44,13 @@ export default function HeuteView({
   selected,
   onSelect,
   onOpenAtlas,
+  onOpenTraining,
 }: {
   markets: MarketInfo[]
   selected: string
   onSelect: (id: string) => void
   onOpenAtlas: (archetype: string) => void
+  onOpenTraining: () => void
 }) {
   const [todayF, setTodayF] = useState<TodayFeaturesResponse | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
@@ -216,6 +219,8 @@ export default function HeuteView({
                   </span>
                 </div>
               )}
+
+              <TrainingStatsBox onOpenTraining={onOpenTraining} />
             </div>
 
             <div>
@@ -239,8 +244,50 @@ export default function HeuteView({
                 windows={todayF.today_anchor_windows}
                 height={210}
                 interactive
-                title={`${selected} · ${tf1} · ${fmtDate(todayF.date)}`}
+                title={`Heute · ${selected} · ${tf1} · ${fmtDate(todayF.date)}`}
               />
+            </div>
+
+            <div>
+              {analysis?.analogs[0] ? (
+                <>
+                  <CandleChart
+                    candles={analysis.analogs[0].candles}
+                    height={210}
+                    interactive
+                    splitIndex={
+                      analysis.today_is_complete
+                        ? undefined
+                        : analysis.analogs[0].n_candles_compared
+                    }
+                    title={`Zwilling #1 · ${fmtDate(analysis.analogs[0].date)} · ${fmtNum(
+                      analysis.analogs[0].overlap_pct,
+                      1,
+                    )} % Überschneidung`}
+                  />
+                  <div className="hero-line" style={{ marginTop: 6 }}>
+                    <ArchBadge archetype={analysis.analogs[0].archetype} />
+                    <span
+                      className={`next ${pctClass(
+                        analysis.today_is_complete
+                          ? analysis.analogs[0].day_change_pct
+                          : analysis.analogs[0].rest_change_pct,
+                      )}`}
+                    >
+                      {analysis.today_is_complete
+                        ? `Tag ${fmtPct(analysis.analogs[0].day_change_pct)}`
+                        : `Rest ${fmtPct(analysis.analogs[0].rest_change_pct)}`}
+                    </span>
+                    <button className="btn ghost small" onClick={() => setSelIdx(0)}>
+                      Detail mit Vorher/Nachher →
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="placeholder">
+                  {analyzing ? 'suche den Tag mit der größten Überschneidung …' : '–'}
+                </div>
+              )}
             </div>
           </div>
         ) : null}
@@ -268,60 +315,6 @@ export default function HeuteView({
 
         {analysis && !analyzing && (
           <>
-            {analysis.analogs[0] && (
-              <div className="hero-match">
-                <div className="hero-charts">
-                  <CandleChart
-                    candles={analysis.analogs[0].candles}
-                    height={190}
-                    interactive
-                    splitIndex={
-                      analysis.today_is_complete
-                        ? undefined
-                        : analysis.analogs[0].n_candles_compared
-                    }
-                    title={`Größte Überschneidung · ${fmtDate(analysis.analogs[0].date)} · ${fmtNum(
-                      analysis.analogs[0].overlap_pct,
-                      1,
-                    )} %`}
-                  />
-                  <div className="training-slot">
-                    <div className="block-label">TRAINING</div>
-                    <div className="placeholder">
-                      Hier erscheinen deine Trainings-Stats (Score, Serie,
-                      R-Kurve), sobald der Training-Zugang steht — nächster
-                      Ausbauschritt.
-                      <span className="badge-soon">bald</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="hero-facts">
-                  <div className="hero-line">
-                    <span className="rank">#1</span>
-                    <strong>{fmtDate(analysis.analogs[0].date)}</strong>
-                    <ArchBadge archetype={analysis.analogs[0].archetype} />
-                    <span className="sim">
-                      {fmtNum(analysis.analogs[0].overlap_pct, 1)} % Überschneidung
-                    </span>
-                    <span
-                      className={`next ${pctClass(
-                        analysis.today_is_complete
-                          ? analysis.analogs[0].day_change_pct
-                          : analysis.analogs[0].rest_change_pct,
-                      )}`}
-                    >
-                      {analysis.today_is_complete
-                        ? `Tag ${fmtPct(analysis.analogs[0].day_change_pct)}`
-                        : `Rest ${fmtPct(analysis.analogs[0].rest_change_pct)}`}
-                    </span>
-                    <button className="btn ghost small" onClick={() => setSelIdx(0)}>
-                      Detail mit Vorher/Nachher →
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
             <div className="twin-meta">
               die {analysis.analogs.length} ähnlichsten Tage
               <button
@@ -432,6 +425,36 @@ export default function HeuteView({
         )}
       </section>
     </>
+  )
+}
+
+function TrainingStatsBox({ onOpenTraining }: { onOpenTraining: () => void }) {
+  const s = loadTrainingStats()
+  return (
+    <div className="training-slot" style={{ marginTop: 14 }}>
+      <div className="block-label">TRAINING</div>
+      {s.total === 0 ? (
+        <div className="hint-line" style={{ marginTop: 0 }}>
+          Noch keine Runden gespielt.
+        </div>
+      ) : (
+        <dl className="kv">
+          <dt>Quote</dt>
+          <dd>
+            {fmtNum((100 * s.correct) / s.total, 1)} % ({s.correct}/{s.total})
+          </dd>
+          <dt>Serie</dt>
+          <dd>{s.streak}</dd>
+          <dt>Beste Serie</dt>
+          <dd>{s.bestStreak}</dd>
+        </dl>
+      )}
+      <div className="actions" style={{ marginTop: 8 }}>
+        <button className="btn ghost small" onClick={onOpenTraining}>
+          Training öffnen →
+        </button>
+      </div>
+    </div>
   )
 }
 

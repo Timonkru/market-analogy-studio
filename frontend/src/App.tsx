@@ -13,6 +13,7 @@ import { getMarkets } from './api'
 import HeuteView from './HeuteView'
 import SucheView from './SucheView'
 import AtlasView from './AtlasView'
+import TrainingView from './TrainingView'
 
 type View = 'heute' | 'suche' | 'atlas' | 'training'
 
@@ -90,7 +91,6 @@ export default function App() {
             onClick={() => setView(n.id)}
           >
             {n.label}
-            {n.id === 'training' && <span className="hint">bald</span>}
           </button>
         ))}
         <div className="nav-footer">
@@ -120,6 +120,7 @@ export default function App() {
             selected={selected}
             onSelect={setSelected}
             onOpenAtlas={openAtlas}
+            onOpenTraining={() => setView('training')}
           />
         ) : view === 'suche' ? (
           <SucheView
@@ -139,7 +140,11 @@ export default function App() {
             onRefine={openSucheMitArchetyp}
           />
         ) : (
-          <ComingView view={view} />
+          <TrainingView
+            markets={markets.map((m) => m.id)}
+            selected={selected}
+            onSelect={setSelected}
+          />
         )}
       </main>
 
@@ -148,37 +153,9 @@ export default function App() {
           Kontext-Werkzeug, kein Signal-Generator. Jede angezeigte Zahl ist
           berechnet — keine Prognosen.
         </span>
-        <span>Ausbaustufe 3 · lokal</span>
+        <span>Ausbaustufe 4 · lokal</span>
       </footer>
     </div>
   )
 }
 
-function ComingView({ view }: { view: View }) {
-  const texts: Record<View, { title: string; body: string }> = {
-    heute: { title: '', body: '' },
-    suche: {
-      title: 'Setup-Suche',
-      body: 'Der Regel-Zugang: alle Tage mit Bedingung X+Y als präzise, testbare Kohorte. Übernimmt die komplette Filterlogik der bisherigen Setup-Search-App (Gap, Open vs. Vortag, Wochentag, X-Bar-Polarität, Insidebar, Events).',
-    },
-    atlas: {
-      title: 'Atlas',
-      body: 'Die vollständige Archetyp-Galerie (Trend / V-Reversal / Whipsaw / Chop mit News-Badges) — zum Blättern und Lernen. Bleibt als eigener Zugang voll erhalten.',
-    },
-    training: {
-      title: 'Training',
-      body: 'Auge-Trainer-Prinzip: historischen Tag verdeckt anspielen, entscheiden, Auflösung mit Archetyp und tatsächlichem Ausgang.',
-    },
-  }
-  const t = texts[view]
-  return (
-    <>
-      <div className="view-title">{t.title}</div>
-      <div className="view-sub">Zugang ist fest eingeplant — Reihenfolge: Heute-Fluss zuerst.</div>
-      <div className="placeholder" style={{ maxWidth: 620 }}>
-        {t.body}
-        <span className="badge-soon">im Aufbau</span>
-      </div>
-    </>
-  )
-}

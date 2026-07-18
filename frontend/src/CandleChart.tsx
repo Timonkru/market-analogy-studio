@@ -100,14 +100,16 @@ export default function CandleChart({
   const vis = candles.slice(i0, i1)
   const n = vis.length
 
-  const step = 8
-  const bodyW = 5
   const padL = 4
   const padR = compact ? 34 : 44
   const padT = 10
   const padB = compact ? 12 : 16
   const fs = compact ? 6.5 : 8
-  const width = padL + padR + n * step
+  // Chart-FENSTER bleibt beim Zoomen konstant (Breite haengt an der
+  // GESAMT-Kerzenzahl); nur der Inhalt skaliert: Kerzenbreite dynamisch.
+  const width = padL + padR + nAll * 8
+  const step = (width - padL - padR) / n
+  const bodyW = Math.max(1.5, Math.min(step * 0.62, step - 1))
 
   let lo = Math.min(...vis.map((c) => c.low))
   let hi = Math.max(...vis.map((c) => c.high))
