@@ -1,0 +1,22 @@
+# Data files
+data/raw/
+data/processed/
+data/calendar/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Env
+.env
+*.log
+
+# IDE
+.vscode/
+.idea/

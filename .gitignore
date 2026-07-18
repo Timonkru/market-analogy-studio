@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+*.spec
+
+# Node
+node_modules/
+frontend/dist/
+
+# Env & Logs
+.env
+*.log
+
+# OS/IDE
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
