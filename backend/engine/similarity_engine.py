@@ -388,6 +388,82 @@ def find_similar_days(
     return results[:top_n]
 
 
+def find_today_analogs(
+    today: dict,
+    prev_day: Optional[dict],
+    all_days: list[dict],
+    top_n: int = 10,
+    w_pattern: float = 0.60,
+    w_prev: float = 0.25,
+    w_events: float = 0.15,
+) -> list[dict]:
+    """
+    Timons Heute-Logik (Korrektur 19.07.2026): HEUTE ist die Referenz.
+
+    Gesucht wird der historische Tag mit der groessten UEBERSCHNEIDUNG zu den
+    heute bereits gedruckten Kerzen (RMSE auf minmax-normierten Closes der
+    ersten n Kerzen). Der VORTAG dient nur als Kontext-Referenz: der Vortag
+    des Kandidaten wird mit unserem Vortag verglichen. Es wird KEIN Folgetag
+    gesucht — der Kandidaten-Tag selbst zeigt, wie solche Tage weiterliefen.
+
+    Rueckgabe je Treffer: candidate, cand_prev, pattern_dist, prev_dist,
+    event_dist, total_score, overlap_pct, n_candles_compared.
+    """
+    n_today = len(today.get("closes", []))
+    if n_today < 2:
+        return []
+
+    def _prev_context_dist(a: Optional[dict], b: Optional[dict]) -> float:
+        """Feature-Abstand zweier Vortage in [0, 1]; 0.5 wenn unbekannt."""
+        if a is None or b is None:
+            return 0.5
+        d_chg = min(abs(a.get("change_pct", 0) - b.get("change_pct", 0)) / 2.0, 1.0)
+        d_rng = min(abs(a.get("range_pct", 0) - b.get("range_pct", 0)) / 2.0, 1.0)
+        d_clv = abs(a.get("close_position", 0.5) - b.get("close_position", 0.5))
+        d_dir = 0.0 if a.get("direction", 0) == b.get("direction", 0) else 1.0
+        return 0.35 * d_chg + 0.2 * d_rng + 0.25 * d_clv + 0.2 * d_dir
+
+    def _event_dist(a: dict, b: dict) -> float:
+        """Event-Abstand: gleiche Event-Menge = 0, disjunkt = 1, beide leer = 0."""
+        ea, eb = set(a.get("events", [])), set(b.get("events", []))
+        if not ea and not eb:
+            return 0.0
+        union = ea | eb
+        return 1.0 - len(ea & eb) / len(union)
+
+    results = []
+    for i, day in enumerate(all_days):
+        if day["date"] == today["date"]:
+            continue
+        # Kandidat braucht mindestens so viele Kerzen wie heute gedruckt sind,
+        # sonst ist "Ueberschneidung" nicht definiert (und kein Rest ablesbar).
+        if len(day.get("closes", [])) < n_today:
+            continue
+
+        d_pat, n_cmp = today_start_distance(today, day, max_candles=n_today)
+        if not np.isfinite(d_pat):
+            continue
+
+        cand_prev = all_days[i - 1] if i > 0 else None
+        d_prev = _prev_context_dist(prev_day, cand_prev)
+        d_ev = _event_dist(today, day)
+
+        total = w_pattern * d_pat + w_prev * d_prev + w_events * d_ev
+        results.append({
+            "candidate": day,
+            "cand_prev": cand_prev,
+            "pattern_dist": float(d_pat),
+            "prev_dist": float(d_prev),
+            "event_dist": float(d_ev),
+            "total_score": float(total),
+            "overlap_pct": round(max(0.0, 1.0 - d_pat) * 100, 1),
+            "n_candles_compared": int(n_cmp),
+        })
+
+    results.sort(key=lambda x: x["total_score"])
+    return results[:top_n]
+
+
 def compute_outcome_stats(similar_days: list[dict], ref_open: float = 0.0) -> dict:
     """
     Compute outcome statistics from the FOLLOW-UP DAYS (next_day) of similar days.

@@ -246,8 +246,8 @@ async def filter_setups(
             filtered, df, yesterday_idx, top_n=req.top_matches
         )
 
-    # Cap output for payload size
-    capped = filtered.head(req.max_results)
+    # Cap output for payload size (mit Offset fuer Nachladen)
+    capped = filtered.iloc[req.offset : req.offset + req.max_results]
 
     # Convert to MatchingDay (with candle data + anchor windows + counts + labels)
     days: list[MatchingDay] = []

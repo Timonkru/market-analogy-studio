@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import type { AtlasDay, AtlasResponse } from './api'
 import { getAtlas } from './api'
 import CandleChart from './CandleChart'
-import { ARCHETYPES, ARCH_LABELS, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
+import { ARCHETYPES, ARCH_LABELS, Modal, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
 const PAGE = 24
@@ -32,6 +32,7 @@ export default function AtlasView({
   const [days, setDays] = useState<AtlasDay[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [modalDay, setModalDay] = useState<AtlasDay | null>(null)
 
   useEffect(() => {
     setData(null)
@@ -125,14 +126,19 @@ export default function AtlasView({
 
       <div className="atlas-grid">
         {days.map((d) => (
-          <div key={d.date} className="atlas-card">
+          <button
+            key={d.date}
+            className="atlas-card clickable"
+            onClick={() => setModalDay(d)}
+            title="Klick vergrößert"
+          >
             <div className="atlas-head">
               <span className="date">{fmtDate(d.date)}</span>
               <span className={`chg ${pctClass(d.day_change_pct)}`}>
                 {fmtPct(d.day_change_pct)}
               </span>
             </div>
-            <CandleChart candles={d.candles} height={120} />
+            <CandleChart candles={d.candles} height={110} compact />
             <div className="atlas-foot">
               {d.gap_direction !== 'No Data' && <span>{d.gap_direction}</span>}
               {d.events_today !== 'None' && <span className="ev">{d.events_today}</span>}
@@ -140,9 +146,31 @@ export default function AtlasView({
                 T {fmtNum(d.typicality, 2)}
               </span>
             </div>
-          </div>
+          </button>
         ))}
       </div>
+
+      {modalDay && (
+        <Modal onClose={() => setModalDay(null)}>
+          <div className="modal-title">
+            {fmtDate(modalDay.date)} · {ARCH_LABELS[modalDay.archetype] ?? modalDay.archetype}{' '}
+            <span className={`chg ${pctClass(modalDay.day_change_pct)}`}>
+              {fmtPct(modalDay.day_change_pct)}
+            </span>
+          </div>
+          <CandleChart candles={modalDay.candles} height={300} />
+          <dl className="kv" style={{ marginTop: 12 }}>
+            <dt>Range</dt>
+            <dd>{fmtNum(modalDay.day_range_pct)} %</dd>
+            <dt>Gap</dt>
+            <dd>{modalDay.gap_direction !== 'No Data' ? modalDay.gap_direction : '–'}</dd>
+            <dt>Events</dt>
+            <dd>{modalDay.events_today !== 'None' ? modalDay.events_today : 'keine'}</dd>
+            <dt>Typikalität</dt>
+            <dd>{fmtNum(modalDay.typicality, 2)}</dd>
+          </dl>
+        </Modal>
+      )}
 
       {data && days.length < data.n_category && (
         <div className="actions">

@@ -518,6 +518,76 @@ button.arch-badge.clickable:hover { border-color: var(--accent); color: var(--ac
 .atlas-foot .ev { color: var(--muted); font-family: var(--mono); }
 .atlas-foot .typ { margin-left: auto; font-family: var(--mono); }
 
+/* ---------- Modal (Chart-Vergrößerung) ---------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 6, 10, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  padding: 24px;
+}
+.modal-box {
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+  max-width: 860px;
+  width: 100%;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.modal-close {
+  all: unset;
+  cursor: pointer;
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  color: var(--faint);
+  font-size: 20px;
+  line-height: 1;
+}
+.modal-close:hover { color: var(--text); }
+.modal-title { font-size: 14px; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
+.modal-title .chg { font-family: var(--mono); }
+
+/* Prädikat-Checkboxen (Mehrfachauswahl je Anker) */
+.filter-block.span2 { grid-column: span 2; }
+@media (max-width: 900px) { .filter-block.span2 { grid-column: span 1; } }
+.pred-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 4px 14px;
+}
+.pred-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 3px 0;
+}
+.pred-check:hover { color: var(--text); }
+.pred-check input { accent-color: var(--accent); }
+
+/* Klickbare Galerie-Karten */
+button.atlas-card.clickable {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  display: block;
+  width: 100%;
+}
+button.atlas-card.clickable:hover { border-color: var(--accent); }
+
 /* ---------- Footer ---------- */
 .footer {
   grid-area: footer;

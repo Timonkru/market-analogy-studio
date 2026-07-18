@@ -1,22 +1,19 @@
 /**
- * Zugang „Heute" — der Kernfluss nach UI_SPEC:
- * HEUTE (Zustand) → ZWILLINGE (DTW-Karten) → AUSGANG (Archetyp-/Szenario-Statistik).
- *
- * Semantik der Referenz (wichtig, von der Engine so gebaut):
- *  - Handelstag läuft (is_today): Referenz = GESTERN, Zwillinge werden nach dem
- *    heutigen Start neu gewichtet → Ausgang = Verteilung für HEUTE.
- *  - Markt geschlossen: Referenz = letzter voller Handelstag → Ausgang =
- *    Verteilung für den FOLGETAG (nächste Session).
+ * Zugang „Heute" — Timons Logik (Korrektur 19.07.2026):
+ * HEUTE ist die Referenz. Automatisch werden die historischen Tage mit der
+ * größten ÜBERSCHNEIDUNG zu den heute gedruckten Kerzen gesucht; der Vortag
+ * geht nur als Kontext ein. Es gibt keinen „Folgetag" — der Analog-Tag selbst
+ * zeigt, wie solche Tage weiterliefen (Rest des Tages ab Überschneidungspunkt).
  */
 
 import { useCallback, useEffect, useState } from 'react'
 import type {
-  AnalyzeResponse,
   MarketInfo,
-  SimilarDay,
+  TodayAnalog,
+  TodayAnalogsResponse,
   TodayFeaturesResponse,
 } from './api'
-import { getTodayFeatures, postAnalyze } from './api'
+import { getTodayFeatures, postAnalyzeToday } from './api'
 import CandleChart, { Sparkline } from './CandleChart'
 import { ARCH_LABELS, ArchBadge, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
 
@@ -48,16 +45,26 @@ export default function HeuteView({
   const [todayLoading, setTodayLoading] = useState(false)
   const [todayError, setTodayError] = useState<string | null>(null)
 
-  const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null)
+  const [analysis, setAnalysis] = useState<TodayAnalogsResponse | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState<string | null>(null)
-  const [selectedTwin, setSelectedTwin] = useState<SimilarDay | null>(null)
+  const [selectedAnalog, setSelectedAnalog] = useState<TodayAnalog | null>(null)
+
+  const runAnalysis = useCallback((market: string) => {
+    setAnalyzing(true)
+    setAnalysisError(null)
+    setSelectedAnalog(null)
+    postAnalyzeToday(market)
+      .then((d) => setAnalysis(d))
+      .catch((e) => setAnalysisError(String(e.message ?? e)))
+      .finally(() => setAnalyzing(false))
+  }, [])
 
   useEffect(() => {
     setTodayF(null)
     setTodayError(null)
     setAnalysis(null)
-    setSelectedTwin(null)
+    setSelectedAnalog(null)
     setAnalysisError(null)
     setTodayLoading(true)
     let stale = false
@@ -71,25 +78,12 @@ export default function HeuteView({
       .finally(() => {
         if (!stale) setTodayLoading(false)
       })
+    // Zwillinge automatisch suchen — kein Extra-Klick nötig (Timon 19.07.)
+    runAnalysis(selected)
     return () => {
       stale = true
     }
-  }, [selected])
-
-  const runAnalysis = useCallback(() => {
-    if (!todayF) return
-    setAnalyzing(true)
-    setAnalysisError(null)
-    setSelectedTwin(null)
-    postAnalyze({
-      market: selected,
-      reference_date: todayF.is_today ? null : todayF.date,
-      today_rerank: todayF.is_today,
-    })
-      .then((d) => setAnalysis(d))
-      .catch((e) => setAnalysisError(String(e.message ?? e)))
-      .finally(() => setAnalyzing(false))
-  }, [todayF, selected])
+  }, [selected, runAnalysis])
 
   const others = markets
     .map((m) => m.id)
@@ -106,7 +100,8 @@ export default function HeuteView({
     <>
       <div className="view-title">Was für ein Tag ist heute?</div>
       <div className="view-sub">
-        … und wie sind solche Tage historisch ausgegangen. Kontext, keine Prognose.
+        Automatisch die Tage mit der größten Überschneidung zu heute — der Vortag
+        ist nur Referenz. Kontext, keine Prognose.
       </div>
 
       <div className="market-row">
@@ -140,6 +135,13 @@ export default function HeuteView({
             <span className={`status-chip ${live ? 'live' : ''}`}>
               {live ? 'Handelstag läuft' : 'Markt geschlossen — letzter Handelstag'}
             </span>
+          )}
+          {analysis?.today_archetype && (
+            <ArchBadge
+              archetype={analysis.today_archetype}
+              onClick={() => onOpenAtlas(analysis.today_archetype!)}
+              title="Archetyp des heutigen Tages — Klick öffnet den Atlas"
+            />
           )}
         </h3>
 
@@ -195,34 +197,12 @@ export default function HeuteView({
                 </div>
               )}
 
-              {live && todayF.suggested_chips.length > 0 && (
-                <div className="anchor-block">
-                  <div className="block-label">Auto-Suggest (Startfilter)</div>
-                  <div className="chips">
-                    {todayF.suggested_chips.map((c, i) => (
-                      <span key={i} className="chip accent">
-                        {c.anchor}: {PRED_LABELS[c.pred] ?? c.pred}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {!live && (
+              {analysis?.prev && (
                 <div className="hint-line">
-                  Anker-Zustand und Auto-Suggest erscheinen hier live während des
-                  Handelstags.
-                </div>
-              )}
-
-              {live && todayF.yesterday && (
-                <div className="hint-line">
-                  Vortag ({fmtDate(todayF.yesterday.date)}):{' '}
-                  <span className={pctClass(todayF.yesterday.day_change_pct)}>
-                    {fmtPct(todayF.yesterday.day_change_pct)}
+                  Vortag als Referenz ({fmtDate(analysis.prev.date)}):{' '}
+                  <span className={pctClass(analysis.prev.change_pct)}>
+                    {fmtPct(analysis.prev.change_pct)}
                   </span>
-                  {todayF.yesterday.gap_direction !== 'No Data' &&
-                    ` · ${todayF.yesterday.gap_direction}`}
                 </div>
               )}
             </div>
@@ -243,148 +223,142 @@ export default function HeuteView({
       <section className="stage wide">
         <h3>
           <span className="step">2</span>ZWILLINGE
+          {analysis && (
+            <span className="status-chip">
+              größte Überschneidung über {analysis.today_n_candles} Kerzen
+            </span>
+          )}
         </h3>
 
-        {!analysis && (
-          <div className="actions" style={{ marginTop: 0 }}>
-            <button className="btn" onClick={runAnalysis} disabled={!todayF || analyzing}>
-              {analyzing ? 'DTW-Vergleich läuft …' : 'Zwillinge finden'}
-            </button>
-            <button
-              className="btn ghost"
-              disabled
-              title="Kommt mit Credits — bewusst noch inaktiv"
-            >
-              Get AI Context
-            </button>
-            {analyzing && (
-              <span className="note">
-                vergleicht alle Handelstage seit {'2021'} — dauert wenige Sekunden
-              </span>
-            )}
+        {analyzing && (
+          <div className="placeholder">
+            Vergleiche die heute gedruckten Kerzen mit allen Handelstagen …
           </div>
         )}
         {analysisError && (
-          <div className="notice" style={{ marginTop: 10 }}>
-            Analyse fehlgeschlagen: {analysisError}
-          </div>
+          <div className="notice">Analyse fehlgeschlagen: {analysisError}</div>
         )}
 
-        {analysis && (
+        {analysis && !analyzing && (
           <>
             <div className="twin-meta">
-              Referenztag: <strong>{fmtDate(analysis.reference_day.date)}</strong> (
-              <span className={pctClass(analysis.reference_day.change_pct)}>
-                {fmtPct(analysis.reference_day.change_pct)}
-              </span>
-              )
-              <ArchBadge
-                archetype={analysis.reference_archetype}
-                onClick={
-                  analysis.reference_archetype
-                    ? () => onOpenAtlas(analysis.reference_archetype!)
-                    : undefined
-                }
-                title="Archetyp des Referenztags — Klick öffnet den Atlas"
-              />
-              · {analysis.similar_days.length} ähnlichste Tage
-              {live && ' · neu gewichtet nach dem heutigen Start'}
-              <button className="btn ghost small" onClick={runAnalysis} disabled={analyzing}>
-                {analyzing ? 'läuft …' : 'neu berechnen'}
+              {analysis.analogs.length} Tage mit der größten Überschneidung zu{' '}
+              <strong>{fmtDate(analysis.today.date)}</strong>
+              <button
+                className="btn ghost small"
+                onClick={() => runAnalysis(selected)}
+                disabled={analyzing}
+              >
+                neu berechnen
+              </button>
+              <button
+                className="btn ghost small"
+                disabled
+                title="Kommt mit Credits — bewusst noch inaktiv"
+              >
+                Get AI Context
               </button>
             </div>
 
             <div className="twin-strip">
-              {analysis.similar_days.map((t) => (
+              {analysis.analogs.map((t) => (
                 <button
                   key={t.rank}
-                  className={`twin-card ${selectedTwin?.rank === t.rank ? 'selected' : ''}`}
-                  onClick={() => setSelectedTwin(selectedTwin?.rank === t.rank ? null : t)}
+                  className={`twin-card ${selectedAnalog?.rank === t.rank ? 'selected' : ''}`}
+                  onClick={() =>
+                    setSelectedAnalog(selectedAnalog?.rank === t.rank ? null : t)
+                  }
                 >
                   <div className="twin-head">
                     <span className="rank">#{t.rank}</span>
-                    <span className="date">{fmtDate(t.match_date)}</span>
+                    <span className="date">{fmtDate(t.date)}</span>
                   </div>
-                  <ArchBadge archetype={t.match_archetype} />
+                  <ArchBadge archetype={t.archetype} />
                   <Sparkline
-                    values={t.match_closes_normalized}
-                    reference={analysis.reference_closes_normalized}
+                    values={t.closes_normalized}
+                    splitIndex={t.n_candles_compared}
                   />
                   <div className="twin-foot">
-                    <span className="sim">{fmtNum(t.similarity_pct, 1)} % ähnlich</span>
-                    <span className={`next ${pctClass(t.next_day_features.change_pct)}`}>
-                      Folgetag {fmtPct(t.next_day_features.change_pct)}
-                    </span>
+                    <span className="sim">{fmtNum(t.overlap_pct, 1)} % Überschn.</span>
+                    {analysis.today_is_complete ? (
+                      <span className={`next ${pctClass(t.day_change_pct)}`}>
+                        Tag {fmtPct(t.day_change_pct)}
+                      </span>
+                    ) : (
+                      <span className={`next ${pctClass(t.rest_change_pct)}`}>
+                        Rest {fmtPct(t.rest_change_pct)}
+                      </span>
+                    )}
                   </div>
-                  {t.match_features.events.length > 0 && (
-                    <div className="twin-events">{t.match_features.events.join(' · ')}</div>
+                  {t.features.events.length > 0 && (
+                    <div className="twin-events">{t.features.events.join(' · ')}</div>
                   )}
                 </button>
               ))}
             </div>
             <div className="hint-line">
-              Karte anklicken für Intraday-Detail. Grau = Referenztag, blau =
-              Zwilling. Badge = Archetyp des Zwillingstags (Tages-Atlas).
+              Karte anklicken für Intraday-Detail. Gestrichelte Linie = bis hier
+              reicht die Überschneidung mit heute; dahinter zeigt der Tag, wie es
+              damals weiterging.
             </div>
 
-            {selectedTwin && (
+            {selectedAnalog && (
               <div className="twin-detail">
                 <div className="detail-charts">
                   <CandleChart
-                    candles={selectedTwin.match_candles}
-                    height={190}
-                    title={`Zwilling · ${fmtDate(selectedTwin.match_date)}${
-                      selectedTwin.match_archetype
-                        ? ` · ${ARCH_LABELS[selectedTwin.match_archetype] ?? selectedTwin.match_archetype}`
-                        : ''
-                    }`}
-                  />
-                  <CandleChart
-                    candles={selectedTwin.next_day_candles}
-                    height={190}
-                    title={`Folgetag · ${fmtDate(selectedTwin.next_day_date)}${
-                      selectedTwin.next_archetype
-                        ? ` · ${ARCH_LABELS[selectedTwin.next_archetype] ?? selectedTwin.next_archetype}`
+                    candles={selectedAnalog.candles}
+                    height={220}
+                    splitIndex={selectedAnalog.n_candles_compared}
+                    title={`Zwilling · ${fmtDate(selectedAnalog.date)}${
+                      selectedAnalog.archetype
+                        ? ` · ${ARCH_LABELS[selectedAnalog.archetype] ?? selectedAnalog.archetype}`
                         : ''
                     }`}
                   />
                 </div>
                 <div className="detail-facts">
                   <dl className="kv">
-                    <dt>Ähnlichkeit</dt>
-                    <dd>{fmtNum(selectedTwin.similarity_pct, 1)} %</dd>
-                    <dt>Pattern-Score</dt>
-                    <dd>{fmtNum(selectedTwin.pattern_score, 3)}</dd>
-                    <dt>Kontext-Score</dt>
-                    <dd>{fmtNum(selectedTwin.context_score, 3)}</dd>
-                    <dt>Zwilling Gap</dt>
-                    <dd className={pctClass(selectedTwin.match_features.gap_pct)}>
-                      {fmtPct(selectedTwin.match_features.gap_pct)}
+                    <dt>Überschneidung</dt>
+                    <dd>{fmtNum(selectedAnalog.overlap_pct, 1)} %</dd>
+                    <dt>Vortag-Ähnlichkeit</dt>
+                    <dd>{fmtNum(selectedAnalog.prev_similarity_pct, 1)} %</dd>
+                    <dt>Gap</dt>
+                    <dd className={pctClass(selectedAnalog.features.gap_pct)}>
+                      {fmtPct(selectedAnalog.features.gap_pct)}
                     </dd>
-                    <dt>Zwilling Tag</dt>
-                    <dd className={pctClass(selectedTwin.match_features.change_pct)}>
-                      {fmtPct(selectedTwin.match_features.change_pct)}
+                    <dt>Tag gesamt</dt>
+                    <dd className={pctClass(selectedAnalog.day_change_pct)}>
+                      {fmtPct(selectedAnalog.day_change_pct)}
                     </dd>
-                    <dt>Zwilling Range</dt>
-                    <dd>{fmtNum(selectedTwin.match_features.range_pct)} %</dd>
-                    <dt>Folgetag</dt>
-                    <dd className={pctClass(selectedTwin.next_day_features.change_pct)}>
-                      {fmtPct(selectedTwin.next_day_features.change_pct)}
-                    </dd>
+                    <dt>Range</dt>
+                    <dd>{fmtNum(selectedAnalog.features.range_pct)} %</dd>
+                    {!analysis.today_is_complete && (
+                      <>
+                        <dt>Rest ab „jetzt"</dt>
+                        <dd className={pctClass(selectedAnalog.rest_change_pct)}>
+                          {fmtPct(selectedAnalog.rest_change_pct)}
+                        </dd>
+                        <dt>Rest Hoch/Tief</dt>
+                        <dd>
+                          {fmtPct(selectedAnalog.rest_high_pct)} /{' '}
+                          {fmtPct(selectedAnalog.rest_low_pct)}
+                        </dd>
+                      </>
+                    )}
                     <dt>Events</dt>
                     <dd>
-                      {selectedTwin.match_features.events.length
-                        ? selectedTwin.match_features.events.join(', ')
+                      {selectedAnalog.features.events.length
+                        ? selectedAnalog.features.events.join(', ')
                         : 'keine'}
                     </dd>
                   </dl>
-                  {selectedTwin.match_archetype && (
+                  {selectedAnalog.archetype && (
                     <div className="actions" style={{ marginTop: 12 }}>
                       <button
                         className="btn ghost small"
-                        onClick={() => onOpenAtlas(selectedTwin.match_archetype!)}
+                        onClick={() => onOpenAtlas(selectedAnalog.archetype!)}
                       >
-                        alle {ARCH_LABELS[selectedTwin.match_archetype] ?? ''}-Tage im Atlas →
+                        alle {ARCH_LABELS[selectedAnalog.archetype] ?? ''}-Tage im Atlas →
                       </button>
                     </div>
                   )}
@@ -392,13 +366,6 @@ export default function HeuteView({
               </div>
             )}
           </>
-        )}
-
-        {!analysis && !analyzing && !analysisError && (
-          <div className="hint-line" style={{ marginTop: 10 }}>
-            Findet die {`10`} ähnlichsten historischen Tage (DTW über Kursform +
-            Kontext + Events){live ? ', neu gewichtet nach dem heutigen Start' : ''}.
-          </div>
         )}
       </section>
 
@@ -408,16 +375,18 @@ export default function HeuteView({
           <span className="step">3</span>AUSGANG
           {analysis && (
             <span className="status-chip">
-              {live ? 'Verteilung für heute' : 'Verteilung für den Folgetag'}
+              {analysis.today_is_complete
+                ? 'so endeten diese Tage'
+                : 'Rest des Tages ab jetzt'}
             </span>
           )}
         </h3>
 
-        {!analysis ? (
+        {!analysis || analyzing ? (
           <div className="placeholder">
-            Erscheint nach „Zwillinge finden": wie die{' '}
-            {live ? 'heutigen Analogtage' : 'Folgetage der Zwillinge'} endeten —
-            Bull/Bear/Range-Quote, Archetyp-Gruppierung, Szenario-Targets.
+            Erscheint automatisch: wie die Analog-Tage{' '}
+            {live ? 'ab dem Überschneidungspunkt weiterliefen' : 'endeten'} —
+            Verteilung, Archetyp-Gruppierung, Targets.
           </div>
         ) : (
           <OutcomePanel analysis={analysis} onOpenAtlas={onOpenAtlas} />
@@ -431,132 +400,163 @@ function OutcomePanel({
   analysis,
   onOpenAtlas,
 }: {
-  analysis: AnalyzeResponse
+  analysis: TodayAnalogsResponse
   onOpenAtlas: (archetype: string) => void
 }) {
-  const s = analysis.outcome_stats
-
-  // Archetyp-Gruppierung der Folgetage (UI_SPEC: "6 Trend (avg +1,2%) ...")
+  // Archetyp-Gruppierung der Analog-Tage selbst
   const archGroups = (() => {
     const g = new Map<string, { count: number; sum: number }>()
-    for (const t of analysis.similar_days) {
-      const a = t.next_archetype ?? 'unklassifiziert'
+    for (const t of analysis.analogs) {
+      const a = t.archetype ?? 'unklassifiziert'
       const e = g.get(a) ?? { count: 0, sum: 0 }
       e.count += 1
-      e.sum += t.next_day_features.change_pct
+      e.sum += analysis.today_is_complete
+        ? t.day_change_pct
+        : (t.rest_change_pct ?? 0)
       g.set(a, e)
     }
     return [...g.entries()].sort((x, y) => y[1].count - x[1].count)
   })()
-  const scenarios: { key: string; label: string; cls: string }[] = [
-    { key: 'bull', label: 'Bull', cls: 'pos' },
-    { key: 'bear', label: 'Bear', cls: 'neg' },
-    { key: 'range', label: 'Range', cls: '' },
-  ]
-  const present = scenarios.filter((sc) => s.targets[sc.key])
+
+  const r = analysis.rest_outcome
+
+  if (!analysis.today_is_complete && r) {
+    return (
+      <>
+        <div className="outcome-summary">
+          Ab dem Überschneidungspunkt: <strong className="pos">{r.bull}</strong> von{' '}
+          {r.count} liefen weiter hoch, <strong className="neg">{r.bear}</strong>{' '}
+          runter, {r.range_n} blieben Range · Ø {fmtPct(r.avg_change_pct)} · Median{' '}
+          {fmtPct(r.median_change_pct)} · Spanne {fmtPct(r.worst_change_pct)} …{' '}
+          {fmtPct(r.best_change_pct)}
+        </div>
+        <div className="outcome-bar">
+          {r.bull > 0 && (
+            <div className="seg bull" style={{ flexGrow: r.bull }}>
+              Bull {r.bull}
+            </div>
+          )}
+          {r.bear > 0 && (
+            <div className="seg bear" style={{ flexGrow: r.bear }}>
+              Bear {r.bear}
+            </div>
+          )}
+          {r.range_n > 0 && (
+            <div className="seg range" style={{ flexGrow: r.range_n }}>
+              Range {r.range_n}
+            </div>
+          )}
+        </div>
+
+        <ArchGroupsRow groups={archGroups} onOpenAtlas={onOpenAtlas} />
+
+        <div className="table-scroll">
+          <table className="outcome-table">
+            <thead>
+              <tr>
+                <th></th>
+                <th>Ø Rest</th>
+                <th>Ø Rest-Hoch</th>
+                <th>Ø Rest-Tief</th>
+                <th>→ Close</th>
+                <th>→ High</th>
+                <th>→ Low</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>ab {fmtNum(analysis.current_price)}</td>
+                <td className={pctClass(r.avg_change_pct)}>{fmtPct(r.avg_change_pct)}</td>
+                <td>{fmtPct(r.avg_high_pct)}</td>
+                <td>{fmtPct(r.avg_low_pct)}</td>
+                <td>{fmtNum(r.target_close)}</td>
+                <td>{fmtNum(r.target_high)}</td>
+                <td>{fmtNum(r.target_low)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div className="hint-line">
+          Statistik über die {r.count} Tage mit der größten Überschneidung —
+          kleine, selektierte Stichprobe; historischer Kontext, kein
+          Erwartungswert.
+        </div>
+      </>
+    )
+  }
+
+  // Tag komplett: die Analog-Tage selbst SIND der Ausgang
+  const chgs = analysis.analogs.map((t) => t.day_change_pct)
+  const bull = chgs.filter((c) => c > 0.15).length
+  const bear = chgs.filter((c) => c < -0.15).length
+  const rng = chgs.length - bull - bear
+  const avg = chgs.reduce((a, b) => a + b, 0) / Math.max(chgs.length, 1)
 
   return (
     <>
       <div className="outcome-summary">
-        {present.map((sc) => {
-          const t = s.targets[sc.key]
-          return (
-            <span key={sc.key}>
-              <strong className={sc.cls}>{t.count}</strong> von {s.count}{' '}
-              {sc.label === 'Range' ? 'blieben Range' : `endeten ${sc.label}`}
-              {'  '}
-            </span>
-          )
-        })}
-        · Ø {fmtPct(s.avg_change_pct)} · Median {fmtPct(s.median_change_pct)} ·
-        Spanne {fmtPct(s.worst_change_pct)} … {fmtPct(s.best_change_pct)}
+        Der Tag ist abgeschlossen — die Zwillinge zeigen seinen Charakter:{' '}
+        <strong className="pos">{bull}</strong> von {chgs.length} solcher Tage
+        endeten Bull, <strong className="neg">{bear}</strong> Bear, {rng} Range ·
+        Ø {fmtPct(avg)}
       </div>
-
       <div className="outcome-bar">
-        {present.map((sc) => (
-          <div
-            key={sc.key}
-            className={`seg ${sc.key}`}
-            style={{ flexGrow: s.targets[sc.key].count }}
-            title={`${sc.label}: ${s.targets[sc.key].count}/${s.count}`}
-          >
-            {sc.label} {s.targets[sc.key].count}
+        {bull > 0 && (
+          <div className="seg bull" style={{ flexGrow: bull }}>
+            Bull {bull}
           </div>
-        ))}
+        )}
+        {bear > 0 && (
+          <div className="seg bear" style={{ flexGrow: bear }}>
+            Bear {bear}
+          </div>
+        )}
+        {rng > 0 && (
+          <div className="seg range" style={{ flexGrow: rng }}>
+            Range {rng}
+          </div>
+        )}
       </div>
-
-      {archGroups.length > 0 && (
-        <div className="arch-groups">
-          <span className="block-label" style={{ margin: 0 }}>
-            Nach Archetyp:
-          </span>
-          {archGroups.map(([a, g]) => (
-            <span key={a} className="arch-group">
-              {a === 'unklassifiziert' ? (
-                <span className="arch-badge">unklass.</span>
-              ) : (
-                <ArchBadge
-                  archetype={a}
-                  onClick={() => onOpenAtlas(a)}
-                  title="Klick öffnet den Atlas mit diesem Archetyp"
-                />
-              )}
-              <span className="arch-group-stats">
-                {g.count}× · Ø {fmtPct(g.sum / g.count)}
-              </span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="table-scroll">
-        <table className="outcome-table">
-          <thead>
-            <tr>
-              <th>Szenario</th>
-              <th>n</th>
-              <th>Ø Chg</th>
-              <th>Median</th>
-              <th>Ø Range</th>
-              <th>Ø High</th>
-              <th>Ø Low</th>
-              <th>→ Close</th>
-              <th>→ High</th>
-              <th>→ Low</th>
-            </tr>
-          </thead>
-          <tbody>
-            {present.map((sc) => {
-              const t = s.targets[sc.key]
-              const weak = t.count < 5
-              return (
-                <tr key={sc.key} className={weak ? 'weak' : ''}>
-                  <td>{sc.label}</td>
-                  <td>
-                    {t.count}
-                    {weak && <span className="warn-n" title="n < 5 — nicht belastbar"> ⚠</span>}
-                  </td>
-                  <td className={pctClass(t.avg_change_pct)}>{fmtPct(t.avg_change_pct)}</td>
-                  <td className={pctClass(t.median_change_pct)}>{fmtPct(t.median_change_pct)}</td>
-                  <td>{fmtNum(t.avg_range_pct)} %</td>
-                  <td>{fmtPct(t.avg_high_pct)}</td>
-                  <td>{fmtPct(t.avg_low_pct)}</td>
-                  <td>{fmtNum(t.target_close)}</td>
-                  <td>{fmtNum(t.target_high)}</td>
-                  <td>{fmtNum(t.target_low)}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-
+      <ArchGroupsRow groups={archGroups} onOpenAtlas={onOpenAtlas} />
       <div className="hint-line">
-        Targets auf Basis Open {fmtNum(analysis.ref_open_target)}. Statistik über
-        die {s.count} ähnlichsten Tage — kleine, selektierte Stichprobe; das ist
-        historischer Kontext, kein Erwartungswert. Szenarien mit n&nbsp;&lt;&nbsp;5
-        sind markiert.
+        {analysis.analogs.length} ähnlichste Tage — kleine, selektierte
+        Stichprobe; historischer Kontext, kein Erwartungswert. An Live-Tagen
+        erscheint hier zusätzlich die Rest-des-Tages-Statistik mit Targets.
       </div>
     </>
+  )
+}
+
+function ArchGroupsRow({
+  groups,
+  onOpenAtlas,
+}: {
+  groups: [string, { count: number; sum: number }][]
+  onOpenAtlas: (archetype: string) => void
+}) {
+  if (!groups.length) return null
+  return (
+    <div className="arch-groups">
+      <span className="block-label" style={{ margin: 0 }}>
+        Nach Archetyp:
+      </span>
+      {groups.map(([a, g]) => (
+        <span key={a} className="arch-group">
+          {a === 'unklassifiziert' ? (
+            <span className="arch-badge">unklass.</span>
+          ) : (
+            <ArchBadge
+              archetype={a}
+              onClick={() => onOpenAtlas(a)}
+              title="Klick öffnet den Atlas mit diesem Archetyp"
+            />
+          )}
+          <span className="arch-group-stats">
+            {g.count}× · Ø {fmtPct(g.sum / g.count)}
+          </span>
+        </span>
+      ))}
+    </div>
   )
 }

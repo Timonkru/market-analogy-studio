@@ -18,6 +18,13 @@ class AnalyzeRequest(BaseModel):
     use_live_data: bool = Field(True, description="Fetch latest data from yfinance")
 
 
+class AnalyzeTodayRequest(BaseModel):
+    """Heute-Analogie: heutiger (Teil-)Tag als Referenz, Vortag nur Kontext."""
+    market: str = Field(..., description="Markt-ID, z. B. 'DAX'")
+    timeframe: str = Field("15min", description="'15min' oder '5min'")
+    top_n: int = Field(10, ge=3, le=20)
+
+
 class OverviewRequest(BaseModel):
     markets: list[str] | None = Field(None, description="List of market IDs, null = all available")
     timeframe: str = Field("15min", description="'15min' or '5min'")
@@ -62,6 +69,7 @@ class SetupSearchRequest(BaseModel):
     # Output controls
     include_projection: bool = Field(True, description="Compute follow-up day outcome stats")
     max_results: int = Field(200, ge=1, le=2000, description="Cap on number of matching days returned")
+    offset: int = Field(0, ge=0, description="Treffer-Offset fuer Nachladen (Paging)")
     # Auto-suggest: re-rank matches by similarity of their prev-day to YESTERDAY
     rank_by_yesterday: bool = Field(False, description="Re-rank matches by yesterday-similarity for top picks")
     top_matches: int = Field(5, ge=1, le=20, description="How many top matches to flag")

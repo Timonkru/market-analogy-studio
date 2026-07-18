@@ -1,7 +1,9 @@
 /**
- * Gemeinsame Ergebnis-Grammatik: Formatierer + Archetyp-Badges.
+ * Gemeinsame Ergebnis-Grammatik: Formatierer + Archetyp-Badges + Modal.
  * Ein Ort für alles, was in allen Zugängen gleich aussehen muss.
  */
+
+import type { ReactNode } from 'react'
 
 export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 
@@ -53,6 +55,26 @@ export function fmtPct(v: number | null | undefined, digits = 2): string {
 export function pctClass(v: number | null | undefined): string {
   if (v == null || isNaN(v) || Math.abs(v) < 0.005) return ''
   return v > 0 ? 'pos' : 'neg'
+}
+
+/** Einfaches Overlay-Modal (Chart-Vergrößerung überall). */
+export function Modal({
+  onClose,
+  children,
+}: {
+  onClose: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+        <button className="modal-close" onClick={onClose} title="schließen">
+          ×
+        </button>
+        {children}
+      </div>
+    </div>
+  )
 }
 
 /** Archetyp-Badge — dezente Outline, Richtung über Glyphe, kein Farbregen. */

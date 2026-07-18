@@ -10,14 +10,38 @@ from fastapi import APIRouter, Request, Depends
 from auth.supabase_jwt import require_pro_access, AuthUser
 from engine.data_loader import load_market_data_with_live
 from engine.preprocessor import extract_all_day_features, normalize_minmax, detect_today_features
-from engine.similarity_engine import find_similar_days, compute_outcome_stats, rerank_by_today_start
+from engine.similarity_engine import (
+    find_similar_days, find_today_analogs, compute_outcome_stats, rerank_by_today_start,
+)
 from engine.calendar_service import create_sample_calendar, tag_days_with_events
-from schemas.requests import AnalyzeRequest
+from schemas.requests import AnalyzeRequest, AnalyzeTodayRequest
 from schemas.responses import (
     AnalyzeResponse, DayFeatures, OHLCCandle, SimilarDay, OutcomeStats, ScenarioTargets,
+    TodayAnalog, TodayAnalogsResponse, RestOutcome,
 )
 
 router = APIRouter(tags=["analyze"])
+
+# Prozess-Cache fuer die teure Tages-Feature-Extraktion (Python-Loop ueber
+# ~3400 Tage bei 13 Jahren Historie ≈ 40s). Key enthaelt letzten Timestamp
+# und Zeilenzahl -> invalidiert sich selbst, sobald neue Daten da sind.
+_FEATURES_CACHE: dict = {}
+
+
+def _get_tagged_features(market: str, timeframe: str):
+    """Alle Tages-Features inkl. Event-Tagging, prozessweit gecacht."""
+    df = load_market_data_with_live(market, timeframe, auto_update=False)
+    if df is None or df.empty:
+        return None
+    key = (market, timeframe, len(df), str(df.index[-1]))
+    hit = _FEATURES_CACHE.get((market, timeframe))
+    if hit and hit[0] == key:
+        return hit[1]
+    all_features = extract_all_day_features(df)
+    calendar = create_sample_calendar()
+    tag_days_with_events(all_features, calendar)
+    _FEATURES_CACHE[(market, timeframe)] = (key, all_features)
+    return all_features
 
 
 def _features_to_day(f: dict) -> DayFeatures:
@@ -132,6 +156,129 @@ def _sf(v) -> float | None:
     if v is None:
         return None
     return round(float(v), 4)
+
+
+@router.post("/analyze/today", response_model=TodayAnalogsResponse)
+async def analyze_today(
+    req: AnalyzeTodayRequest,
+    request: Request,
+    user: AuthUser = Depends(require_pro_access),
+):
+    """Timons Heute-Logik: der heutige (Teil-)Tag ist die Referenz.
+
+    Automatisch die historischen Tage mit der groessten Ueberschneidung zu den
+    heute gedruckten Kerzen finden. Der Vortag geht nur als Kontext ein.
+    Kein Folgetag: der Analog-Tag selbst zeigt, wie es weiterging.
+    """
+    all_features = _get_tagged_features(req.market, req.timeframe)
+    if all_features is None:
+        from fastapi import HTTPException
+        raise HTTPException(404, f"No data available for {req.market} @ {req.timeframe}")
+    if len(all_features) < 30:
+        from fastapi import HTTPException
+        raise HTTPException(400, f"Insufficient data: only {len(all_features)} trading days")
+
+    today = all_features[-1]
+    prev_day = all_features[-2] if len(all_features) >= 2 else None
+
+    results = find_today_analogs(today, prev_day, all_features, top_n=req.top_n)
+
+    # Archetyp-Lookup (Daily-Features); leer = keine Badges, kein Hard-Fail
+    arch_by_date: dict[str, str] = {}
+    try:
+        from engine import setup_search as ss
+        fdf = ss.load_daily_features(req.market)
+        if "archetype" in fdf.columns:
+            arch_by_date = {
+                d.strftime("%Y-%m-%d"): str(v)
+                for d, v in fdf["archetype"].dropna().items()
+            }
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"Archetyp-Lookup fehlgeschlagen: {e}")
+
+    current_price = float(today["closes"][-1])
+
+    # Tag komplett = Datum liegt vor dem Server-Heute. Dann gibt es keinen
+    # echten Resthorizont mehr — die 0-9 Kerzen Tageslaengen-Differenz der
+    # Analogtage waeren nur Rauschen, keine Rest-Statistik.
+    is_complete = today["date"] != datetime.now().strftime("%Y-%m-%d")
+
+    analogs: list[TodayAnalog] = []
+    rest_changes: list[float] = []
+    rest_highs: list[float] = []
+    rest_lows: list[float] = []
+    for i, r in enumerate(results):
+        cand = r["candidate"]
+        n = r["n_candles_compared"]
+        closes = cand["closes"]
+        highs = cand["highs"]
+        lows = cand["lows"]
+        rest_n = len(closes) - n
+
+        rest_chg = rest_hi = rest_lo = None
+        if not is_complete and rest_n > 0:
+            p_at = float(closes[n - 1])
+            if p_at != 0:
+                rest_chg = (float(closes[-1]) - p_at) / p_at * 100
+                rest_hi = (float(np.max(highs[n:])) - p_at) / p_at * 100
+                rest_lo = (float(np.min(lows[n:])) - p_at) / p_at * 100
+                rest_changes.append(rest_chg)
+                rest_highs.append(rest_hi)
+                rest_lows.append(rest_lo)
+
+        analogs.append(TodayAnalog(
+            rank=i + 1,
+            date=cand["date"],
+            features=_features_to_day(cand),
+            candles=_features_to_candles(cand),
+            closes_normalized=normalize_minmax(closes).tolist(),
+            archetype=arch_by_date.get(cand["date"]),
+            overlap_pct=r["overlap_pct"],
+            n_candles_compared=n,
+            prev_similarity_pct=round(max(0.0, 1.0 - r["prev_dist"]) * 100, 1),
+            day_change_pct=float(cand.get("change_pct", 0)),
+            rest_change_pct=_sf(rest_chg),
+            rest_high_pct=_sf(rest_hi),
+            rest_low_pct=_sf(rest_lo),
+            rest_candles=max(rest_n, 0),
+        ))
+
+    rest_outcome = None
+    if rest_changes:
+        arr = np.array(rest_changes)
+        thr = 0.15
+        rest_outcome = RestOutcome(
+            count=len(arr),
+            bull=int((arr > thr).sum()),
+            bear=int((arr < -thr).sum()),
+            range_n=int(((arr >= -thr) & (arr <= thr)).sum()),
+            avg_change_pct=_sf(arr.mean()) or 0.0,
+            median_change_pct=_sf(float(np.median(arr))) or 0.0,
+            best_change_pct=_sf(arr.max()) or 0.0,
+            worst_change_pct=_sf(arr.min()) or 0.0,
+            avg_high_pct=_sf(float(np.mean(rest_highs))) or 0.0,
+            avg_low_pct=_sf(float(np.mean(rest_lows))) or 0.0,
+            target_close=_sf(current_price * (1 + arr.mean() / 100)),
+            target_high=_sf(current_price * (1 + float(np.mean(rest_highs)) / 100)),
+            target_low=_sf(current_price * (1 + float(np.mean(rest_lows)) / 100)),
+        )
+
+    return TodayAnalogsResponse(
+        market=req.market,
+        timeframe=req.timeframe,
+        today=_features_to_day(today),
+        today_candles=_features_to_candles(today),
+        today_closes_normalized=normalize_minmax(today["closes"]).tolist(),
+        today_n_candles=len(today["closes"]),
+        today_is_complete=is_complete,
+        today_archetype=arch_by_date.get(today["date"]),
+        prev=_features_to_day(prev_day) if prev_day else None,
+        current_price=current_price,
+        analogs=analogs,
+        rest_outcome=rest_outcome,
+        computed_at=datetime.now().isoformat(),
+    )
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)

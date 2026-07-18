@@ -1,8 +1,10 @@
 /**
  * Zugang „Setup-Suche" — der Regel-Zugang: alle Tage mit Bedingung X+Y
- * als präzise, testbare Kohorte. Chips (Anker + Prädikat) + globale Filter,
- * Ergebnis in derselben Grammatik wie überall: Tages-Karten mit
- * Archetyp-Badge + Folgetag-Projektion + Konditional-Tabellen.
+ * als präzise, testbare Kohorte.
+ *
+ * Bedienung (Timon 19.07.): Anker wählen → Eigenschaften direkt ANKREUZEN
+ * (Mehrfachauswahl pro Kerze, kein Neu-Auswählen). Treffer als Karten-Raster
+ * mit sichtbarer Chart-Vorschau; Klick vergrößert (Zeit + Preis-Skala).
  */
 
 import { useEffect, useState } from 'react'
@@ -14,9 +16,19 @@ import type {
 } from './api'
 import { getAnchors, postFilter } from './api'
 import CandleChart from './CandleChart'
-import { ARCHETYPES, ARCH_LABELS, ArchBadge, fmtDate, fmtNum, fmtPct, pctClass } from './shared'
+import {
+  ARCHETYPES,
+  ARCH_LABELS,
+  ArchBadge,
+  Modal,
+  fmtDate,
+  fmtNum,
+  fmtPct,
+  pctClass,
+} from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
+const PAGE = 60
 const GAPS = ['Any', 'Gap Up', 'Gap Down', 'No Gap', 'Big Gap Up', 'Big Gap Down']
 const GAP_LABELS: Record<string, string> = { Any: 'egal' }
 const PROXIMITIES = [
@@ -55,8 +67,7 @@ export default function SucheView({
 
   // Filterzustand
   const [chips, setChips] = useState<ChipFilter[]>([])
-  const [newAnchor, setNewAnchor] = useState('day')
-  const [newPred, setNewPred] = useState('')
+  const [activeAnchor, setActiveAnchor] = useState('day')
   const [gap, setGap] = useState('Any')
   const [weekdays, setWeekdays] = useState<number[]>([])
   const [archetypes, setArchetypes] = useState<string[]>(presetArchetypes ?? [])
@@ -64,9 +75,11 @@ export default function SucheView({
   const [proximity, setProximity] = useState('Any')
 
   const [result, setResult] = useState<SetupSearchResponse | null>(null)
+  const [days, setDays] = useState<MatchingDay[]>([])
   const [searching, setSearching] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
-  const [openDay, setOpenDay] = useState<string | null>(null)
+  const [modalDay, setModalDay] = useState<MatchingDay | null>(null)
 
   useEffect(() => {
     if (presetArchetypes) {
@@ -81,12 +94,12 @@ export default function SucheView({
     setAnchorsError(null)
     setChips([])
     setResult(null)
-    setOpenDay(null)
+    setDays([])
+    setModalDay(null)
     getAnchors(selected)
       .then((a) => {
         setAnchors(a)
-        setNewAnchor('day')
-        setNewPred(a.day_predicates[0]?.id ?? '')
+        setActiveAnchor('day')
       })
       .catch((e) => setAnchorsError(String(e.message ?? e)))
   }, [selected])
@@ -94,38 +107,56 @@ export default function SucheView({
   const predsForAnchor = (anchorKey: string) =>
     anchorKey === 'day' ? (anchors?.day_predicates ?? []) : (anchors?.anchor_predicates ?? [])
 
+  const anchorLabel = (key: string) =>
+    key === 'day' ? 'Tag' : (anchors?.anchors.find((a) => a.key === key)?.label ?? key)
+
   const predLabel = (chip: ChipFilter) => {
     const pool = [...(anchors?.day_predicates ?? []), ...(anchors?.anchor_predicates ?? [])]
     return pool.find((p) => p.id === chip.pred)?.label ?? chip.pred
   }
 
-  const anchorLabel = (key: string) =>
-    key === 'day' ? 'Tag' : (anchors?.anchors.find((a) => a.key === key)?.label ?? key)
+  const hasChip = (anchor: string, pred: string) =>
+    chips.some((c) => c.anchor === anchor && c.pred === pred)
 
-  const addChip = () => {
-    if (!newPred) return
-    const c = { anchor: newAnchor, pred: newPred }
-    if (chips.some((x) => x.anchor === c.anchor && x.pred === c.pred)) return
-    setChips([...chips, c])
+  const toggleChip = (anchor: string, pred: string) => {
+    if (hasChip(anchor, pred)) {
+      setChips(chips.filter((c) => !(c.anchor === anchor && c.pred === pred)))
+    } else {
+      setChips([...chips, { anchor, pred }])
+    }
   }
+
+  const query = (offset: number) => ({
+    market: selected,
+    chips,
+    weekdays: weekdays.length ? weekdays : null,
+    gap,
+    archetypes,
+    events,
+    event_proximity: proximity,
+    max_results: PAGE,
+    offset,
+  })
 
   const runSearch = () => {
     setSearching(true)
     setSearchError(null)
-    setOpenDay(null)
-    postFilter({
-      market: selected,
-      chips,
-      weekdays: weekdays.length ? weekdays : null,
-      gap,
-      archetypes,
-      events,
-      event_proximity: proximity,
-      max_results: 100,
-    })
-      .then(setResult)
+    setModalDay(null)
+    postFilter(query(0))
+      .then((r) => {
+        setResult(r)
+        setDays(r.days)
+      })
       .catch((e) => setSearchError(String(e.message ?? e)))
       .finally(() => setSearching(false))
+  }
+
+  const loadMore = () => {
+    setLoadingMore(true)
+    postFilter(query(days.length))
+      .then((r) => setDays((d) => [...d, ...r.days]))
+      .catch((e) => setSearchError(String(e.message ?? e)))
+      .finally(() => setLoadingMore(false))
   }
 
   const toggle = <T,>(arr: T[], v: T, set: (a: T[]) => void) =>
@@ -171,36 +202,43 @@ export default function SucheView({
           <h3>FILTER</h3>
 
           <div className="filter-grid">
-            <div className="filter-block">
-              <div className="block-label">Bedingungen (Anker + Eigenschaft)</div>
-              <div className="chip-builder">
-                <select
-                  value={newAnchor}
-                  onChange={(e) => {
-                    setNewAnchor(e.target.value)
-                    setNewPred(predsForAnchor(e.target.value)[0]?.id ?? '')
-                  }}
+            <div className="filter-block span2">
+              <div className="block-label">
+                Bedingungen — Anker wählen, Eigenschaften ankreuzen
+              </div>
+              <div className="chips" style={{ marginBottom: 8 }}>
+                <button
+                  className={`chip toggle ${activeAnchor === 'day' ? 'accent' : ''}`}
+                  onClick={() => setActiveAnchor('day')}
                 >
-                  <option value="day">Tag</option>
-                  {anchors.anchors.map((a) => (
-                    <option key={a.key} value={a.key} title={a.description}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-                <select value={newPred} onChange={(e) => setNewPred(e.target.value)}>
-                  {predsForAnchor(newAnchor).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-                <button className="btn ghost small" onClick={addChip}>
-                  + hinzufügen
+                  Tag
                 </button>
+                {anchors.anchors.map((a) => (
+                  <button
+                    key={a.key}
+                    className={`chip toggle ${activeAnchor === a.key ? 'accent' : ''}`}
+                    onClick={() => setActiveAnchor(a.key)}
+                    title={a.description}
+                  >
+                    {a.label}
+                    {chips.some((c) => c.anchor === a.key) && <em> ✓</em>}
+                  </button>
+                ))}
+              </div>
+              <div className="pred-checks">
+                {predsForAnchor(activeAnchor).map((p) => (
+                  <label key={p.id} className="pred-check">
+                    <input
+                      type="checkbox"
+                      checked={hasChip(activeAnchor, p.id)}
+                      onChange={() => toggleChip(activeAnchor, p.id)}
+                    />
+                    {p.label}
+                  </label>
+                ))}
               </div>
               {chips.length > 0 && (
-                <div className="chips" style={{ marginTop: 8 }}>
+                <div className="chips" style={{ marginTop: 10 }}>
                   {chips.map((c, i) => (
                     <span key={i} className="chip accent">
                       {anchorLabel(c.anchor)}: {predLabel(c)}
@@ -238,9 +276,6 @@ export default function SucheView({
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div className="filter-block">
               <div className="block-label">Archetyp (Tages-Atlas)</div>
               <div className="chips">
                 {ARCHETYPES.map((a) => (
@@ -287,7 +322,6 @@ export default function SucheView({
               <span className="note">
                 {result.n_matches} von {result.n_total} Tagen (
                 {fmtNum(result.match_pct, 1)} %)
-                {result.n_matches > 100 && ' — Anzeige auf 100 begrenzt'}
               </span>
             )}
           </div>
@@ -311,56 +345,106 @@ export default function SucheView({
           )}
 
           <section className="stage wide">
-            <h3>TREFFER ({Math.min(result.n_matches, result.days.length)})</h3>
-            {result.days.length === 0 ? (
+            <h3>
+              TREFFER{' '}
+              <span className="status-chip">
+                {days.length} von {result.n_matches} geladen
+              </span>
+            </h3>
+            {days.length === 0 ? (
               <div className="placeholder">Keine Tage erfüllen alle Bedingungen.</div>
             ) : (
-              <div className="day-grid">
-                {result.days.map((d) => (
-                  <DayCard
-                    key={d.date}
-                    day={d}
-                    open={openDay === d.date}
-                    onToggle={() => setOpenDay(openDay === d.date ? null : d.date)}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="atlas-grid">
+                  {days.map((d) => {
+                    const chg =
+                      d.day_open && d.day_close
+                        ? ((d.day_close - d.day_open) / d.day_open) * 100
+                        : null
+                    return (
+                      <button
+                        key={d.date}
+                        className="atlas-card clickable"
+                        onClick={() => setModalDay(d)}
+                        title="Klick vergrößert"
+                      >
+                        <div className="atlas-head">
+                          <span className="date">{fmtDate(d.date)}</span>
+                          <span className={`chg ${pctClass(chg)}`}>{fmtPct(chg)}</span>
+                        </div>
+                        <CandleChart candles={d.candles} height={110} compact />
+                        <div className="atlas-foot">
+                          <ArchBadge archetype={d.archetype} />
+                          {d.gap_direction && d.gap_direction !== 'No Data' && (
+                            <span>{d.gap_direction}</span>
+                          )}
+                          {d.events_today !== 'None' && (
+                            <span className="ev">{d.events_today}</span>
+                          )}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+                {days.length < result.n_matches && (
+                  <div className="actions">
+                    <button className="btn ghost" onClick={loadMore} disabled={loadingMore}>
+                      {loadingMore
+                        ? 'lade …'
+                        : `mehr laden (${days.length} / ${result.n_matches})`}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </section>
         </>
+      )}
+
+      {modalDay && (
+        <Modal onClose={() => setModalDay(null)}>
+          <DayDetail day={modalDay} />
+        </Modal>
       )}
     </>
   )
 }
 
-function DayCard({
-  day,
-  open,
-  onToggle,
-}: {
-  day: MatchingDay
-  open: boolean
-  onToggle: () => void
-}) {
+function DayDetail({ day }: { day: MatchingDay }) {
   const chg =
     day.day_open && day.day_close ? ((day.day_close - day.day_open) / day.day_open) * 100 : null
   return (
-    <div className={`day-card ${open ? 'open' : ''}`}>
-      <button className="day-card-head" onClick={onToggle}>
-        <span className="date">{fmtDate(day.date)}</span>
-        <ArchBadge archetype={day.archetype} />
+    <>
+      <div className="modal-title">
+        {fmtDate(day.date)} <ArchBadge archetype={day.archetype} />{' '}
         <span className={`chg ${pctClass(chg)}`}>{fmtPct(chg)}</span>
-        {day.gap_direction && day.gap_direction !== 'No Data' && (
-          <span className="meta">{day.gap_direction}</span>
-        )}
-        {day.events_today !== 'None' && <span className="meta ev">{day.events_today}</span>}
-      </button>
-      {open && (
-        <div className="day-card-body">
-          <CandleChart candles={day.candles} windows={day.anchor_windows} height={170} />
-        </div>
-      )}
-    </div>
+      </div>
+      <CandleChart
+        candles={day.candles}
+        windows={day.anchor_windows}
+        onrHigh={day.onr_high}
+        onrLow={day.onr_low}
+        height={300}
+      />
+      <dl className="kv" style={{ marginTop: 12 }}>
+        <dt>Open / Close</dt>
+        <dd>
+          {fmtNum(day.day_open)} / {fmtNum(day.day_close)}
+        </dd>
+        <dt>Gap</dt>
+        <dd className={pctClass(day.gap_pct)}>
+          {day.gap_direction && day.gap_direction !== 'No Data'
+            ? `${day.gap_direction} (${fmtPct(day.gap_pct)})`
+            : '–'}
+        </dd>
+        <dt>ONR</dt>
+        <dd>
+          {fmtNum(day.onr_low)} – {fmtNum(day.onr_high)}
+        </dd>
+        <dt>Events</dt>
+        <dd>{day.events_today !== 'None' ? day.events_today : 'keine'}</dd>
+      </dl>
+    </>
   )
 }
 

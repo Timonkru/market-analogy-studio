@@ -337,6 +337,59 @@ class TodayFeaturesResponse(BaseModel):
     today_gap_direction: str = "No Data"
 
 
+# ─── Heute-Analogie (Timons Logik: HEUTE ist die Referenz) ──────────────────
+
+class TodayAnalog(BaseModel):
+    """Ein historischer Tag mit hoher Überschneidung zu heute."""
+    rank: int
+    date: str
+    features: DayFeatures
+    candles: list[OHLCCandle]
+    closes_normalized: list[float]
+    archetype: str | None = None
+    overlap_pct: float                  # Überschneidung der ersten n Kerzen
+    n_candles_compared: int
+    prev_similarity_pct: float          # Vortag-Kontext (nur Referenz)
+    day_change_pct: float               # wie der Tag selbst endete
+    rest_change_pct: float | None = None  # ab Überschneidungspunkt bis Close
+    rest_high_pct: float | None = None
+    rest_low_pct: float | None = None
+    rest_candles: int = 0
+
+
+class RestOutcome(BaseModel):
+    """Wie die Analog-Tage ab dem Überschneidungspunkt weiterliefen."""
+    count: int
+    bull: int = 0
+    bear: int = 0
+    range_n: int = 0
+    avg_change_pct: float = 0.0
+    median_change_pct: float = 0.0
+    best_change_pct: float = 0.0
+    worst_change_pct: float = 0.0
+    avg_high_pct: float = 0.0
+    avg_low_pct: float = 0.0
+    target_close: float | None = None   # Punkte, von aktuellem Kurs gerechnet
+    target_high: float | None = None
+    target_low: float | None = None
+
+
+class TodayAnalogsResponse(BaseModel):
+    market: str
+    timeframe: str
+    today: DayFeatures
+    today_candles: list[OHLCCandle]
+    today_closes_normalized: list[float]
+    today_n_candles: int
+    today_is_complete: bool             # kein Resthorizont mehr vorhanden
+    today_archetype: str | None = None
+    prev: DayFeatures | None = None     # der Vortag — nur Referenz
+    current_price: float
+    analogs: list[TodayAnalog]
+    rest_outcome: RestOutcome | None = None
+    computed_at: str
+
+
 # ─── Atlas (Archetyp-Galerie) ────────────────────────────────────────────────
 
 class AtlasDay(BaseModel):

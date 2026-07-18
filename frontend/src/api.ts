@@ -178,6 +178,65 @@ export function getTodayFeatures(market: string): Promise<TodayFeaturesResponse>
   )
 }
 
+// ─── Heute-Analogie (heutiger Tag = Referenz) ───────────────────────────────
+
+export interface TodayAnalog {
+  rank: number
+  date: string
+  features: DayFeatures
+  candles: OHLCCandle[]
+  closes_normalized: number[]
+  archetype: string | null
+  overlap_pct: number
+  n_candles_compared: number
+  prev_similarity_pct: number
+  day_change_pct: number
+  rest_change_pct: number | null
+  rest_high_pct: number | null
+  rest_low_pct: number | null
+  rest_candles: number
+}
+
+export interface RestOutcome {
+  count: number
+  bull: number
+  bear: number
+  range_n: number
+  avg_change_pct: number
+  median_change_pct: number
+  best_change_pct: number
+  worst_change_pct: number
+  avg_high_pct: number
+  avg_low_pct: number
+  target_close: number | null
+  target_high: number | null
+  target_low: number | null
+}
+
+export interface TodayAnalogsResponse {
+  market: string
+  timeframe: string
+  today: DayFeatures
+  today_candles: OHLCCandle[]
+  today_closes_normalized: number[]
+  today_n_candles: number
+  today_is_complete: boolean
+  today_archetype: string | null
+  prev: DayFeatures | null
+  current_price: number
+  analogs: TodayAnalog[]
+  rest_outcome: RestOutcome | null
+  computed_at: string
+}
+
+export function postAnalyzeToday(market: string, topN = 10): Promise<TodayAnalogsResponse> {
+  return fetch('/api/analyze/today', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ market, timeframe: '15min', top_n: topN }),
+  }).then(jsonOrThrow)
+}
+
 // ─── Setup-Suche ─────────────────────────────────────────────────────────────
 
 export interface AnchorOption {
@@ -216,6 +275,8 @@ export interface MatchingDay {
   gap_direction: string | null
   events_today: string
   archetype: string | null
+  onr_high: number | null
+  onr_low: number | null
   candles: OHLCCandle[]
   anchor_windows: AnchorWindow[]
   match_rank: number | null
@@ -277,6 +338,7 @@ export interface SetupSearchQuery {
   date_from?: string | null
   date_to?: string | null
   max_results?: number
+  offset?: number
 }
 
 export function getAnchors(market: string): Promise<AnchorsResponse> {
@@ -298,7 +360,8 @@ export function postFilter(q: SetupSearchQuery): Promise<SetupSearchResponse> {
       date_from: q.date_from ?? null,
       date_to: q.date_to ?? null,
       include_projection: true,
-      max_results: q.max_results ?? 100,
+      max_results: q.max_results ?? 60,
+      offset: q.offset ?? 0,
     }),
   }).then(jsonOrThrow)
 }
