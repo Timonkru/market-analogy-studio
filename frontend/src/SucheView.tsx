@@ -1,10 +1,10 @@
 /**
- * Zugang „Setup-Suche" — der Regel-Zugang: alle Tage mit Bedingung X+Y
- * als präzise, testbare Kohorte.
+ * Way in "Setup Search" — the rule-based way in: every day matching condition
+ * X+Y as a precise, testable cohort.
  *
- * Bedienung (Timon 19.07.): Anker wählen → Eigenschaften direkt ANKREUZEN
- * (Mehrfachauswahl pro Kerze, kein Neu-Auswählen). Treffer als Karten-Raster
- * mit sichtbarer Chart-Vorschau; Klick vergrößert (Zeit + Preis-Skala).
+ * Handling (Timon 19.07.): pick an anchor → TICK the properties directly
+ * (multi-select per candle, no re-selecting). Matches as a card grid with a
+ * visible chart preview; a click enlarges it (time + price scale).
  */
 
 import { useEffect, useState } from 'react'
@@ -30,7 +30,7 @@ import {
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
 const PAGE = 60
 const GAPS = ['Any', 'Gap Up', 'Gap Down', 'No Gap', 'Big Gap Up', 'Big Gap Down']
-const GAP_LABELS: Record<string, string> = { Any: 'egal' }
+const GAP_LABELS: Record<string, string> = { Any: 'any' }
 const PROXIMITIES = [
   'Any',
   'Day of event',
@@ -40,14 +40,14 @@ const PROXIMITIES = [
   'Quiet (no event +/-3d)',
 ]
 const PROX_LABELS: Record<string, string> = {
-  Any: 'egal',
-  'Day of event': 'Event-Tag',
-  'Day BEFORE': 'Tag davor',
-  'Day AFTER': 'Tag danach',
-  'Within +/-2 days': '±2 Tage',
-  'Quiet (no event +/-3d)': 'ruhig (±3 Tage kein Event)',
+  Any: 'any',
+  'Day of event': 'event day',
+  'Day BEFORE': 'day before',
+  'Day AFTER': 'day after',
+  'Within +/-2 days': '±2 days',
+  'Quiet (no event +/-3d)': 'quiet (no event ±3 days)',
 }
-const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr']
+const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
 
 export default function SucheView({
   markets,
@@ -65,7 +65,7 @@ export default function SucheView({
   const [anchors, setAnchors] = useState<AnchorsResponse | null>(null)
   const [anchorsError, setAnchorsError] = useState<string | null>(null)
 
-  // Filterzustand
+  // Filter state
   const [chips, setChips] = useState<ChipFilter[]>([])
   const [activeAnchor, setActiveAnchor] = useState('day')
   const [gap, setGap] = useState('Any')
@@ -108,7 +108,7 @@ export default function SucheView({
     anchorKey === 'day' ? (anchors?.day_predicates ?? []) : (anchors?.anchor_predicates ?? [])
 
   const anchorLabel = (key: string) =>
-    key === 'day' ? 'Tag' : (anchors?.anchors.find((a) => a.key === key)?.label ?? key)
+    key === 'day' ? 'Day' : (anchors?.anchors.find((a) => a.key === key)?.label ?? key)
 
   const predLabel = (chip: ChipFilter) => {
     const pool = [...(anchors?.day_predicates ?? []), ...(anchors?.anchor_predicates ?? [])]
@@ -164,9 +164,9 @@ export default function SucheView({
 
   return (
     <>
-      <div className="view-title">Setup-Suche</div>
+      <div className="view-title">Setup Search</div>
       <div className="view-sub">
-        Alle Tage mit Bedingung X + Y — als präzise, testbare Kohorte.
+        Every day matching condition X + Y — as a precise, testable cohort.
       </div>
 
       <div className="market-row">
@@ -183,7 +183,7 @@ export default function SucheView({
           value={CORE_MARKETS.includes(selected) ? '' : selected}
           onChange={(e) => e.target.value && onSelect(e.target.value)}
         >
-          <option value="">weitere Märkte …</option>
+          <option value="">more markets …</option>
           {markets
             .filter((id) => !CORE_MARKETS.includes(id))
             .sort()
@@ -195,7 +195,7 @@ export default function SucheView({
         </select>
       </div>
 
-      {anchorsError && <div className="notice">Filter nicht ladbar: {anchorsError}</div>}
+      {anchorsError && <div className="notice">Filters could not be loaded: {anchorsError}</div>}
 
       {anchors && (
         <section className="stage wide">
@@ -204,14 +204,14 @@ export default function SucheView({
           <div className="filter-grid">
             <div className="filter-block span2">
               <div className="block-label">
-                Bedingungen — Anker wählen, Eigenschaften ankreuzen
+                Conditions — pick an anchor, tick the properties
               </div>
               <div className="chips" style={{ marginBottom: 8 }}>
                 <button
                   className={`chip toggle ${activeAnchor === 'day' ? 'accent' : ''}`}
                   onClick={() => setActiveAnchor('day')}
                 >
-                  Tag
+                  Day
                 </button>
                 {anchors.anchors.map((a) => (
                   <button
@@ -245,7 +245,7 @@ export default function SucheView({
                       <button
                         className="chip-x"
                         onClick={() => setChips(chips.filter((_, j) => j !== i))}
-                        title="entfernen"
+                        title="remove"
                       >
                         ×
                       </button>
@@ -264,7 +264,7 @@ export default function SucheView({
                   </option>
                 ))}
               </select>
-              <div className="block-label">Wochentage</div>
+              <div className="block-label">Weekdays</div>
               <div className="chips">
                 {WD.map((w, i) => (
                   <button
@@ -276,7 +276,7 @@ export default function SucheView({
                   </button>
                 ))}
               </div>
-              <div className="block-label">Archetyp (Tages-Atlas)</div>
+              <div className="block-label">Archetype (day atlas)</div>
               <div className="chips">
                 {ARCHETYPES.map((a) => (
                   <button
@@ -303,7 +303,7 @@ export default function SucheView({
                   </button>
                 ))}
               </div>
-              <div className="block-label">Event-Nähe</div>
+              <div className="block-label">Event proximity</div>
               <select value={proximity} onChange={(e) => setProximity(e.target.value)}>
                 {PROXIMITIES.map((p) => (
                   <option key={p} value={p}>
@@ -316,18 +316,18 @@ export default function SucheView({
 
           <div className="actions">
             <button className="btn" onClick={runSearch} disabled={searching}>
-              {searching ? 'suche …' : 'Suchen'}
+              {searching ? 'searching …' : 'Search'}
             </button>
             {result && !searching && (
               <span className="note">
-                {result.n_matches} von {result.n_total} Tagen (
+                {result.n_matches} of {result.n_total} days (
                 {fmtNum(result.match_pct, 1)} %)
               </span>
             )}
           </div>
           {searchError && (
             <div className="notice" style={{ marginTop: 10 }}>
-              Suche fehlgeschlagen: {searchError}
+              Search failed: {searchError}
             </div>
           )}
         </section>
@@ -338,7 +338,7 @@ export default function SucheView({
           {result.projection && result.projection.count > 0 && (
             <section className="stage wide">
               <h3>
-                AUSGANG <span className="status-chip">Folgetage der Treffer</span>
+                OUTCOME <span className="status-chip">next days of the matches</span>
               </h3>
               <ProjectionPanel r={result} />
             </section>
@@ -360,13 +360,13 @@ export default function SucheView({
 
           <section className="stage wide">
             <h3>
-              TREFFER{' '}
+              MATCHES{' '}
               <span className="status-chip">
-                {days.length} von {result.n_matches} geladen
+                {days.length} of {result.n_matches} loaded
               </span>
             </h3>
             {days.length === 0 ? (
-              <div className="placeholder">Keine Tage erfüllen alle Bedingungen.</div>
+              <div className="placeholder">No days meet all conditions.</div>
             ) : (
               <>
                 <div className="atlas-grid">
@@ -380,7 +380,7 @@ export default function SucheView({
                         key={d.date}
                         className={`atlas-card clickable ${selIdx === i ? 'selected' : ''}`}
                         onClick={() => setSelIdx(selIdx === i ? null : i)}
-                        title="Klick öffnet das Detail oben"
+                        title="Click opens the detail above"
                       >
                         <div className="atlas-head">
                           <span className="date">{fmtDate(d.date)}</span>
@@ -404,8 +404,8 @@ export default function SucheView({
                   <div className="actions">
                     <button className="btn ghost" onClick={loadMore} disabled={loadingMore}>
                       {loadingMore
-                        ? 'lade …'
-                        : `mehr laden (${days.length} / ${result.n_matches})`}
+                        ? 'loading …'
+                        : `load more (${days.length} / ${result.n_matches})`}
                     </button>
                   </div>
                 )}
@@ -424,7 +424,7 @@ function DayFacts({ day }: { day: MatchingDay }) {
     day.day_open && day.day_close ? ((day.day_close - day.day_open) / day.day_open) * 100 : null
   return (
     <dl className="kv">
-      <dt>Tag</dt>
+      <dt>Day</dt>
       <dd className={pctClass(chg)}>{fmtPct(chg)}</dd>
       <dt>Open / Close</dt>
       <dd>
@@ -441,7 +441,7 @@ function DayFacts({ day }: { day: MatchingDay }) {
         {fmtNum(day.onr_low)} – {fmtNum(day.onr_high)}
       </dd>
       <dt>Events</dt>
-      <dd>{day.events_today !== 'None' ? day.events_today : 'keine'}</dd>
+      <dd>{day.events_today !== 'None' ? day.events_today : 'none'}</dd>
     </dl>
   )
 }
@@ -464,11 +464,11 @@ function ProjectionPanel({ r }: { r: SetupSearchResponse }) {
               <strong className={b.cls === 'bull' ? 'pos' : b.cls === 'bear' ? 'neg' : ''}>
                 {bin.count}
               </strong>{' '}
-              von {p.count} {b.label === 'Range' ? 'blieben Range' : `endeten ${b.label}`}{' '}
+              of {p.count} {b.label === 'Range' ? 'stayed Range' : `ended ${b.label}`}{' '}
             </span>
           )
         })}
-        · Ø {fmtPct(p.avg_change_pct)} · Median {fmtPct(p.median_change_pct)} · Spanne{' '}
+        · Ø {fmtPct(p.avg_change_pct)} · median {fmtPct(p.median_change_pct)} · range{' '}
         {fmtPct(p.worst_change_pct)} … {fmtPct(p.best_change_pct)}
       </div>
       <div className="outcome-bar">
@@ -487,17 +487,17 @@ function ProjectionPanel({ r }: { r: SetupSearchResponse }) {
       {(r.by_gap.length > 0 || r.by_event.length > 0) && (
         <div className="cond-grid">
           {r.by_gap.length > 0 && (
-            <CondTable title="Bullisch-Quote nach Gap" rows={r.by_gap} />
+            <CondTable title="Bullish rate by gap" rows={r.by_gap} />
           )}
           {r.by_event.length > 0 && (
-            <CondTable title="Bullisch-Quote nach Event" rows={r.by_event} />
+            <CondTable title="Bullish rate by event" rows={r.by_event} />
           )}
         </div>
       )}
 
       <div className="hint-line">
-        Projektion über die Folgetage aller {p.count} Treffer. Zeilen mit
-        n&nbsp;&lt;&nbsp;10 sind nicht belastbar.
+        Projection over the next days of all {p.count} matches. Rows with
+        n&nbsp;&lt;&nbsp;10 are not reliable.
       </div>
     </>
   )
@@ -522,7 +522,7 @@ function CondTable({ title, rows }: { title: string; rows: ConditionalRowT[] }) 
               <td>{row.label}</td>
               <td>
                 {row.n}
-                {row.n < 10 && <span className="warn-n" title="n < 10 — nicht belastbar"> ⚠</span>}
+                {row.n < 10 && <span className="warn-n" title="n < 10 — not reliable"> ⚠</span>}
               </td>
               <td>{fmtNum(row.bull_pct, 1)} %</td>
               <td>{row.avg_range != null ? `${fmtNum(row.avg_range)} %` : '–'}</td>

@@ -7,7 +7,7 @@ historically.
 A local desktop application: FastAPI backend plus a React interface. Data and
 analysis stay on your own machine.
 
-![Today](docs/screenshots/01-heute.png)
+![Today](docs/screenshots/01-today.png)
 
 ---
 
@@ -30,7 +30,7 @@ Pick an anchor (EU 1st 15min, US 2nd, …), tick properties, add gap, weekday,
 archetype and events. The result is a testable cohort with a next-day
 projection and conditional tables.
 
-![Setup Search](docs/screenshots/02-setup-suche.png)
+![Setup Search](docs/screenshots/02-setup-search.png)
 
 ### Atlas — archetype gallery
 
@@ -46,7 +46,7 @@ A random historical day, hidden from the 2nd or 7th candle on. Long, short or
 chop? Resolution runs against a mechanical definition of the day's outcome —
 and is scored against the **base rate**, not against 50 %.
 
-![Training](docs/screenshots/05-training-aufloesung.png)
+![Training](docs/screenshots/05-training-reveal.png)
 
 ---
 

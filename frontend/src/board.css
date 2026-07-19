@@ -1,6 +1,6 @@
-/* Market Analogy Studio — Board-Design
-   Regeln (BRAND_CORE): Labor-Ästhetik, EIN Akzent, jede Zahl echt,
-   keine Stock-Optik, keine Prognose-Sprache. */
+/* Market Analogy Studio — board design
+   Rules: lab aesthetic, ONE accent colour, every number real,
+   no stock-photo look, no forecast language. */
 
 :root {
   --bg: #0b0e13;
@@ -125,7 +125,7 @@ body {
 .view-title { font-size: 16px; font-weight: 600; margin-bottom: 2px; }
 .view-sub { color: var(--muted); font-size: 12.5px; margin-bottom: 18px; }
 
-/* Markt-Auswahl */
+/* Market selector */
 .market-row {
   display: flex;
   flex-wrap: wrap;
@@ -163,7 +163,7 @@ body {
   font-size: 12.5px;
 }
 
-/* Stufen-Karten (Heute → Zwillinge → Ausgang) */
+/* Stage cards (Today → Analogs → Outcome) */
 .stages { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 14px; }
 @media (max-width: 1100px) { .stages { grid-template-columns: 1fr; } }
 
@@ -235,7 +235,7 @@ body {
 .actions { display: flex; gap: 10px; margin-top: 16px; align-items: center; }
 .actions .note { font-size: 11.5px; color: var(--faint); }
 
-/* Fehler / Laden */
+/* Errors / loading */
 .notice {
   border: 1px solid var(--border);
   border-left: 3px solid var(--neg);
@@ -250,7 +250,7 @@ body {
 .notice.loading { border-left-color: var(--accent); color: var(--muted); }
 .notice code { font-family: var(--mono); color: var(--text); font-size: 12px; }
 
-/* ---------- Stufe-2: Heute-Fluss ---------- */
+/* ---------- Stage 2: Today flow ---------- */
 .stage.wide { margin-bottom: 14px; min-height: 0; }
 
 .status-chip {
@@ -302,7 +302,7 @@ body {
 
 .hint-line { font-size: 11.5px; color: var(--faint); margin-top: 10px; line-height: 1.5; }
 
-/* Zwillings-Karten */
+/* Analog cards */
 .twin-meta {
   font-size: 12.5px;
   color: var(--muted);
@@ -361,7 +361,7 @@ body {
 .detail-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }
 @media (max-width: 800px) { .detail-charts { grid-template-columns: 1fr; } }
 
-/* Ausgang */
+/* Outcome */
 .outcome-summary { font-size: 13px; margin-bottom: 10px; line-height: 1.6; }
 
 .outcome-bar {
@@ -401,7 +401,7 @@ body {
 .outcome-table tr.weak td { color: var(--faint); }
 .warn-n { color: var(--neg); }
 
-/* ---------- Archetyp-Badges ---------- */
+/* ---------- Archetype badges ---------- */
 .arch-badge {
   display: inline-block;
   font-size: 10px;
@@ -429,7 +429,7 @@ button.arch-badge.clickable:hover { border-color: var(--accent); color: var(--ac
 .arch-group { display: inline-flex; align-items: center; gap: 6px; }
 .arch-group-stats { font-family: var(--mono); color: var(--muted); font-size: 11.5px; }
 
-/* ---------- Setup-Suche ---------- */
+/* ---------- Setup Search ---------- */
 .filter-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -519,7 +519,7 @@ button.arch-badge.clickable:hover { border-color: var(--accent); color: var(--ac
 .atlas-foot .ev { color: var(--muted); font-family: var(--mono); }
 .atlas-foot .typ { margin-left: auto; font-family: var(--mono); }
 
-/* ---------- Modal (Chart-Vergrößerung) ---------- */
+/* ---------- Modal (enlarged chart) ---------- */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -555,7 +555,7 @@ button.arch-badge.clickable:hover { border-color: var(--accent); color: var(--ac
 .modal-title { font-size: 14px; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
 .modal-title .chg { font-family: var(--mono); }
 
-/* Prädikat-Checkboxen (Mehrfachauswahl je Anker) */
+/* Predicate checkboxes (multi-select per anchor) */
 .filter-block.span2 { grid-column: span 2; }
 @media (max-width: 900px) { .filter-block.span2 { grid-column: span 1; } }
 .pred-checks {
@@ -575,7 +575,7 @@ button.arch-badge.clickable:hover { border-color: var(--accent); color: var(--ac
 .pred-check:hover { color: var(--text); }
 .pred-check input { accent-color: var(--accent); }
 
-/* Klickbare Galerie-Karten */
+/* Clickable gallery cards */
 button.atlas-card.clickable {
   all: unset;
   box-sizing: border-box;
@@ -589,7 +589,7 @@ button.atlas-card.clickable {
 }
 button.atlas-card.clickable:hover { border-color: var(--accent); }
 
-/* ---------- Slideshow-Detail (einheitliches Klickverhalten) ---------- */
+/* ---------- Slideshow detail (uniform click behaviour) ---------- */
 .slide-panel {
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -616,7 +616,7 @@ button.atlas-card.clickable:hover { border-color: var(--accent); }
 
 button.atlas-card.clickable.selected { border-color: var(--accent); background: var(--accent-dim); }
 
-/* ---------- Hero-Match (Dashboard-Kopf der Heute-Ansicht) ---------- */
+/* ---------- Hero match (dashboard head of the Today view) ---------- */
 .hero-match {
   border: 1px solid var(--border);
   border-radius: 10px;

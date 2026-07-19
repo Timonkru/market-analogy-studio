@@ -1,6 +1,6 @@
 /**
- * Gemeinsame Ergebnis-Grammatik: Formatierer + Archetyp-Badges + Modal.
- * Ein Ort für alles, was in allen Zugängen gleich aussehen muss.
+ * Shared result language: formatters + archetype badges + modal.
+ * One place for everything that has to look the same in every way in.
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
@@ -8,7 +8,7 @@ import type { DayContextResponse } from './api'
 import { getDayContext } from './api'
 import CandleChart from './CandleChart'
 
-export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 export const ARCHETYPES = [
   'TREND_UP',
@@ -61,9 +61,9 @@ export function pctClass(v: number | null | undefined): string {
 }
 
 /**
- * Slideshow-Detail (einheitliches Klickverhalten aller Zugänge):
- * schiebt sich inline ein, zeigt den Tag MIT Vortag/Folgetag-Kontext
- * (abgeblendet, Session-Grenzlinien), 15m/5m-Umschaltung, ◀ ▶-Navigation.
+ * Slideshow detail (same click behaviour in every way in):
+ * slides in inline, shows the day WITH previous/next day context
+ * (dimmed, session boundary lines), 15m/5m toggle, ◀ ▶ navigation.
  */
 export function SlideshowPanel({
   market,
@@ -79,7 +79,7 @@ export function SlideshowPanel({
   index: number
   onIndex: (i: number) => void
   onClose: () => void
-  /** „jetzt"-Linie: Überschneidungs-Kerzenzahl (15min) je Index — nur live. */
+  /** "now" line: overlap candle count (15min) per index — live days only. */
   splitFor?: (i: number) => number | undefined
   renderFacts?: (i: number) => ReactNode
 }) {
@@ -150,7 +150,7 @@ export function SlideshowPanel({
             </button>
           ))}
         </span>
-        <button className="modal-close static" onClick={onClose} title="schließen">
+        <button className="modal-close static" onClick={onClose} title="close">
           ×
         </button>
       </div>
@@ -158,9 +158,9 @@ export function SlideshowPanel({
       <div className="slide-body">
         <div className="slide-chart">
           {error ? (
-            <div className="notice">Chart nicht ladbar: {error}</div>
+            <div className="notice">Chart could not be loaded: {error}</div>
           ) : !ctx || loading ? (
-            <div className="chart-empty">lade {tf} …</div>
+            <div className="chart-empty">loading {tf} …</div>
           ) : (
             <CandleChart
               candles={candles}
@@ -183,7 +183,7 @@ export function SlideshowPanel({
   )
 }
 
-/** Einfaches Overlay-Modal (Chart-Vergrößerung überall). */
+/** Simple overlay modal (chart zoom everywhere). */
 export function Modal({
   onClose,
   children,
@@ -194,7 +194,7 @@ export function Modal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose} title="schließen">
+        <button className="modal-close" onClick={onClose} title="close">
           ×
         </button>
         {children}
@@ -203,12 +203,12 @@ export function Modal({
   )
 }
 
-// ─── Training-Stats (localStorage — lokal, kein Backend-Zustand) ────────────
+// ─── Training stats (localStorage — local, no backend state) ────────────────
 
 export interface MarketStat {
   total: number
   correct: number
-  /** Treffer je Wahrheits-Klasse: wo ist das Auge gut, wo nicht */
+  /** Hits per truth class: where the eye is good and where it is not */
   byTruth: Record<string, { total: number; correct: number }>
 }
 
@@ -217,7 +217,7 @@ export interface TrainingStats {
   correct: number
   streak: number
   bestStreak: number
-  /** Markt-ID → Statistik (Timon 19.07.: „wo ist mein Auge gut") */
+  /** Market id → statistics (Timon 19.07.: "where is my eye good") */
   byMarket: Record<string, MarketStat>
 }
 
@@ -245,7 +245,7 @@ export function loadTrainingStats(): TrainingStats {
       }
     }
   } catch {
-    /* defekter Eintrag → frisch starten */
+    /* corrupt entry → start fresh */
   }
   return emptyStats()
 }
@@ -260,7 +260,7 @@ export function resetTrainingStats(): TrainingStats {
   return s
 }
 
-/** Eine beantwortete Runde einbuchen (gesamt + je Markt + je Klasse). */
+/** Book one answered round (overall + per market + per class). */
 export function recordAnswer(
   prev: TrainingStats,
   market: string,
@@ -290,7 +290,7 @@ export function recordAnswer(
   }
 }
 
-/** Archetyp-Badge — dezente Outline, Richtung über Glyphe, kein Farbregen. */
+/** Archetype badge — quiet outline, direction via glyph, no colour riot. */
 export function ArchBadge({
   archetype,
   onClick,

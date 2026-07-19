@@ -1,7 +1,7 @@
 /**
- * Zugang „Atlas" — die vollständige Archetyp-Galerie zum Blättern und Lernen.
- * Klassifikator identisch zum KasseRL-Tages-Atlas (Feature-Spalte im Backend);
- * Sortierung nach Typikalität: die klarsten Fälle zuerst.
+ * Way in "Atlas" — the full archetype gallery for browsing and learning.
+ * Classifier identical to the KasseRL day atlas (feature column in the backend);
+ * sorted by typicality: the clearest cases first.
  */
 
 import { useEffect, useState } from 'react'
@@ -67,7 +67,7 @@ export default function AtlasView({
     <>
       <div className="view-title">Atlas</div>
       <div className="view-sub">
-        Archetypen blättern, das Auge schulen — die klarsten Fälle zuerst.
+        Browse archetypes, train the eye — the clearest cases first.
       </div>
 
       <div className="market-row">
@@ -84,7 +84,7 @@ export default function AtlasView({
           value={CORE_MARKETS.includes(selected) ? '' : selected}
           onChange={(e) => e.target.value && onSelect(e.target.value)}
         >
-          <option value="">weitere Märkte …</option>
+          <option value="">more markets …</option>
           {markets
             .filter((id) => !CORE_MARKETS.includes(id))
             .sort()
@@ -111,18 +111,18 @@ export default function AtlasView({
 
       {data && (
         <div className="twin-meta">
-          {data.n_category} von {data.n_total} klassifizierten Tagen sind{' '}
+          {data.n_category} of {data.n_total} classified days are{' '}
           <strong>{ARCH_LABELS[archetype]}</strong> (
-          {fmtNum((100 * data.n_category) / Math.max(data.n_total, 1), 1)} % Basisrate)
+          {fmtNum((100 * data.n_category) / Math.max(data.n_total, 1), 1)} % base rate)
           <button className="btn ghost small" onClick={() => onRefine(archetype)}>
-            mit Filtern verfeinern →
+            Refine with filters →
           </button>
         </div>
       )}
 
-      {error && <div className="notice">Atlas nicht ladbar: {error}</div>}
+      {error && <div className="notice">Atlas could not be loaded: {error}</div>}
       {loading && days.length === 0 && (
-        <div className="notice loading">Lade Galerie …</div>
+        <div className="notice loading">Loading gallery …</div>
       )}
 
       {selIdx != null && days[selIdx] && (
@@ -144,7 +144,7 @@ export default function AtlasView({
             key={d.date}
             className={`atlas-card clickable ${selIdx === i ? 'selected' : ''}`}
             onClick={() => setSelIdx(selIdx === i ? null : i)}
-            title="Klick öffnet das Detail oben"
+            title="Click opens the detail above"
           >
             <div className="atlas-head">
               <span className="date">{fmtDate(d.date)}</span>
@@ -156,7 +156,7 @@ export default function AtlasView({
             <div className="atlas-foot">
               {d.gap_direction !== 'No Data' && <span>{d.gap_direction}</span>}
               {d.events_today !== 'None' && <span className="ev">{d.events_today}</span>}
-              <span className="typ" title="Typikalität — wie klar der Tag seinen Archetyp zeigt">
+              <span className="typ" title="Typicality — how clearly the day shows its archetype">
                 T {fmtNum(d.typicality, 2)}
               </span>
             </div>
@@ -167,15 +167,15 @@ export default function AtlasView({
       {data && days.length < data.n_category && (
         <div className="actions">
           <button className="btn ghost" onClick={loadMore} disabled={loading}>
-            {loading ? 'lade …' : `mehr laden (${days.length} / ${data.n_category})`}
+            {loading ? 'loading …' : `load more (${days.length} / ${data.n_category})`}
           </button>
         </div>
       )}
 
       <div className="hint-line">
-        Klassifikator identisch zum Tages-Atlas (Effizienz, CLV, Range/ATR,
-        Extrem-Timing, Doppel-Break) — Schwellen heuristisch, kalibriert auf
-        Index-Cash-Sessions. Deskriptiv, kein Backtest.
+        Classifier identical to the day atlas (efficiency, CLV, range/ATR,
+        extreme timing, double break) — thresholds are heuristic, calibrated on
+        index cash sessions. Descriptive, not a backtest.
       </div>
     </>
   )
@@ -184,17 +184,17 @@ export default function AtlasView({
 function AtlasFacts({ day }: { day: AtlasDay }) {
   return (
     <dl className="kv">
-      <dt>Archetyp</dt>
+      <dt>Archetype</dt>
       <dd>{ARCH_LABELS[day.archetype] ?? day.archetype}</dd>
-      <dt>Tag</dt>
+      <dt>Day</dt>
       <dd className={pctClass(day.day_change_pct)}>{fmtPct(day.day_change_pct)}</dd>
       <dt>Range</dt>
       <dd>{fmtNum(day.day_range_pct)} %</dd>
       <dt>Gap</dt>
       <dd>{day.gap_direction !== 'No Data' ? day.gap_direction : '–'}</dd>
       <dt>Events</dt>
-      <dd>{day.events_today !== 'None' ? day.events_today : 'keine'}</dd>
-      <dt>Typikalität</dt>
+      <dd>{day.events_today !== 'None' ? day.events_today : 'none'}</dd>
+      <dt>Typicality</dt>
       <dd>{fmtNum(day.typicality, 2)}</dd>
     </dl>
   )

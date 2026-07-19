@@ -1,9 +1,9 @@
 /**
- * Zugang „Training" — Auge-Trainer-Prinzip (wie KasseRL-Tages-Atlas TESTEN):
- * Historischer Tag verdeckt bis zur gewählten Kerze, Nutzer entscheidet
- * Long/Short/Chop, Auflösung mit Rest des Tages, Test-Wahrheit, Archetyp und
- * Basisraten als ehrlichem Benchmark. Score lokal (localStorage), je Markt
- * und je Wahrheits-Klasse aufgeschlüsselt.
+ * Way in "Training" — the eye-trainer principle (how to TEST the KasseRL day
+ * atlas): a historical day is hidden from the chosen candle on, the user calls
+ * Long/Short/Chop, then the rest of the day is revealed together with the test
+ * truth, the archetype and the base rates as the honest benchmark. Score is
+ * local (localStorage), broken down per market and per truth class.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -24,18 +24,18 @@ import {
 } from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
-const WD = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag']
+const WD = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 const TRUTH_LABELS: Record<string, string> = { L: 'Long', S: 'Short', C: 'Chop' }
 const TRUTHS = ['L', 'S', 'C']
 
-// Zeitraum-Auswahl: alte Kursniveaus trainieren das Auge nicht (Timon)
+// Period selector: old price levels do not train the eye (Timon)
 const PERIODS: { label: string; years: number }[] = [
-  { label: '1 J', years: 1 },
-  { label: '2 J', years: 2 },
-  { label: '3 J', years: 3 },
-  { label: '5 J', years: 5 },
-  { label: 'alles', years: 0 },
+  { label: '1 Y', years: 1 },
+  { label: '2 Y', years: 2 },
+  { label: '3 Y', years: 3 },
+  { label: '5 Y', years: 5 },
+  { label: 'all', years: 0 },
 ]
 
 export default function TrainingView({
@@ -81,7 +81,7 @@ export default function TrainingView({
   const revealed = guess != null
   const correct = revealed && round && guess === round.truth
 
-  // Kombinierter Chart: Overnight-Kerzen (abgeblendet) + Session
+  // Combined chart: overnight candles (dimmed) + session
   const base = round?.onr_candles.length ?? 0
   const combined = round ? [...round.onr_candles, ...round.candles] : []
 
@@ -91,8 +91,8 @@ export default function TrainingView({
     <>
       <div className="view-title">Training</div>
       <div className="view-sub">
-        Tag verdeckt bis zur gewählten Kerze — wie endet er ab hier? Bewertet
-        wird gegen die mechanische Test-Wahrheit des Tages-Atlas.
+        Day hidden from the chosen candle on — how does it end from here? Scored
+        against the mechanical test truth of the day atlas.
       </div>
 
       <div className="market-row">
@@ -109,7 +109,7 @@ export default function TrainingView({
           value={CORE_MARKETS.includes(selected) ? '' : selected}
           onChange={(e) => e.target.value && onSelect(e.target.value)}
         >
-          <option value="">weitere Märkte …</option>
+          <option value="">more markets …</option>
           {markets
             .filter((id) => !CORE_MARKETS.includes(id))
             .sort()
@@ -123,23 +123,23 @@ export default function TrainingView({
         <span className="training-score">
           {stats.total > 0 ? (
             <>
-              Gesamt{' '}
+              Overall{' '}
               <strong>{fmtNum((100 * stats.correct) / stats.total, 1)} %</strong> (
-              {stats.correct}/{stats.total}) · Serie {stats.streak} · Beste{' '}
+              {stats.correct}/{stats.total}) · Streak {stats.streak} · Best{' '}
               {stats.bestStreak}
             </>
           ) : (
-            'noch keine Runden'
+            'no rounds yet'
           )}
         </span>
       </div>
 
       <section className="stage wide">
         <h3>
-          RUNDE
+          ROUND
           {round && (
             <span className="status-chip">
-              {revealed ? `${fmtDate(round.date)}` : `verdeckter ${WD[round.weekday] ?? 'Tag'}`}
+              {revealed ? `${fmtDate(round.date)}` : `hidden ${WD[round.weekday] ?? 'day'}`}
               {round.gap_direction !== 'No Data' && ` · ${round.gap_direction}`}
               {round.events_today !== 'None' && ` · ${round.events_today}`}
             </span>
@@ -149,7 +149,7 @@ export default function TrainingView({
         <div className="chart-toolbar" style={{ justifyContent: 'flex-start', gap: 14 }}>
           <span className="toolbar-group">
             <span className="block-label" style={{ margin: 0 }}>
-              Zeitraum:
+              Period:
             </span>
             <span className="tf-toggle">
               {PERIODS.map((p) => (
@@ -166,7 +166,7 @@ export default function TrainingView({
           {!revealed && (
             <span className="toolbar-group">
               <span className="block-label" style={{ margin: 0 }}>
-                Sichtbar bis Kerze:
+                Visible through candle:
               </span>
               <span className="tf-toggle">
                 {[2, 7].map((c) => (
@@ -175,7 +175,7 @@ export default function TrainingView({
                     className={`chip toggle ${cut === c ? 'accent' : ''}`}
                     onClick={() => setCut(c)}
                   >
-                    {c}.
+                    {c === 2 ? '2nd' : `${c}th`}
                   </button>
                 ))}
               </span>
@@ -183,8 +183,8 @@ export default function TrainingView({
           )}
         </div>
 
-        {error && <div className="notice">Runde nicht ladbar: {error}</div>}
-        {loading && <div className="placeholder">ziehe zufälligen Tag …</div>}
+        {error && <div className="notice">Round could not be loaded: {error}</div>}
+        {loading && <div className="placeholder">drawing a random day …</div>}
 
         {round && (
           <>
@@ -201,8 +201,10 @@ export default function TrainingView({
               splitIndex={revealed ? base + cut : undefined}
               title={
                 revealed
-                  ? `${round.market} · ${fmtDate(round.date)} · Overnight + Session`
-                  : `${round.market} · Overnight + Session bis Ende der ${cut}. Kerze — Rest verdeckt`
+                  ? `${round.market} · ${fmtDate(round.date)} · overnight + session`
+                  : `${round.market} · overnight + session through the ${
+                      cut === 2 ? '2nd' : `${cut}th`
+                    } candle — rest hidden`
               }
             />
 
@@ -218,15 +220,15 @@ export default function TrainingView({
                   Chop
                 </button>
                 <span className="note">
-                  Long = Close im oberen Extrem (CLV ≥ 0,62) + Break über 2nd/7th-High
-                  · Short spiegelbildlich · sonst Chop
+                  Long = close in the upper extreme (CLV ≥ 0.62) + break above the
+                  2nd/7th high · Short is the mirror image · otherwise Chop
                 </span>
               </div>
             ) : (
               <>
                 <div className={`training-result ${correct ? 'ok' : 'bad'}`}>
-                  {correct ? 'Richtig' : 'Falsch'} — deine Antwort:{' '}
-                  {TRUTH_LABELS[guess!]} · Wahrheit: {TRUTH_LABELS[round.truth]}
+                  {correct ? 'Correct' : 'Wrong'} — your call:{' '}
+                  {TRUTH_LABELS[guess!]} · truth: {TRUTH_LABELS[round.truth]}
                   {round.archetype && (
                     <>
                       {' '}
@@ -236,32 +238,32 @@ export default function TrainingView({
                   {round.day_change_pct != null && (
                     <span className={pctClass(round.day_change_pct)}>
                       {' '}
-                      · Tag {fmtPct(round.day_change_pct)}
+                      · day {fmtPct(round.day_change_pct)}
                     </span>
                   )}
                 </div>
                 <div className="actions">
                   <button className="btn" onClick={() => nextRound(selected, years)}>
-                    Nächster Tag
+                    Next day
                   </button>
                 </div>
               </>
             )}
 
             <div className="hint-line">
-              Basisraten {round.market}
-              {years > 0 ? ` (letzte ${years} J` : ' (ganzer Korpus'}, n=
+              Base rates {round.market}
+              {years > 0 ? ` (last ${years} y` : ' (full corpus'}, n=
               {round.base_rates.n}): Long {fmtNum(round.base_rates.long_pct, 1)} % ·
               Short {fmtNum(round.base_rates.short_pct, 1)} % · Chop{' '}
-              {fmtNum(round.base_rates.chop_pct, 1)} % — „immer{' '}
+              {fmtNum(round.base_rates.chop_pct, 1)} % — “always{' '}
               {round.base_rates.chop_pct >= round.base_rates.long_pct &&
               round.base_rates.chop_pct >= round.base_rates.short_pct
                 ? 'Chop'
                 : round.base_rates.long_pct >= round.base_rates.short_pct
                   ? 'Long'
                   : 'Short'}
-              " ist der ehrliche Benchmark für deine Quote. Test-Wahrheit ist EINE
-              mechanische Definition, kein Setup-R.
+              ” is the honest benchmark for your hit rate. The test truth is ONE
+              mechanical definition, not a setup R.
             </div>
           </>
         )}
@@ -269,12 +271,12 @@ export default function TrainingView({
 
       <section className="stage wide">
         <h3>
-          DEIN AUGE <span className="status-chip">nach Markt und Ausgang</span>
+          YOUR EYE <span className="status-chip">by market and outcome</span>
         </h3>
         {played.length === 0 ? (
           <div className="placeholder">
-            Noch keine Runden gespielt — hier erscheint, in welchen Märkten und
-            bei welchen Ausgängen dein Auge trifft.
+            No rounds played yet — this is where you will see which markets and
+            which outcomes your eye gets right.
           </div>
         ) : (
           <>
@@ -282,8 +284,8 @@ export default function TrainingView({
               <table className="outcome-table">
                 <thead>
                   <tr>
-                    <th>Markt</th>
-                    <th>Quote</th>
+                    <th>Market</th>
+                    <th>Hit rate</th>
                     <th>n</th>
                     {TRUTHS.map((t) => (
                       <th key={t}>{TRUTH_LABELS[t]}</th>
@@ -303,7 +305,7 @@ export default function TrainingView({
                           <td>
                             {s.total}
                             {weak && (
-                              <span className="warn-n" title="n < 20 — nicht belastbar">
+                              <span className="warn-n" title="n < 20 — not reliable">
                                 {' '}
                                 ⚠
                               </span>
@@ -330,15 +332,14 @@ export default function TrainingView({
                 className="btn ghost small"
                 onClick={() => setStats(resetTrainingStats())}
               >
-                Statistik zurücksetzen
+                Reset statistics
               </button>
             </div>
             <div className="hint-line">
-              Die Spalten Long/Short/Chop zeigen deine Trefferquote je
-              tatsächlichem Ausgang — dort siehst du, welche Tagestypen dein Auge
-              verpasst. Märkte mit n&nbsp;&lt;&nbsp;20 sind markiert: zu wenig für
-              ein Urteil. Vergleichsmaßstab bleibt die Basisrate des Marktes, nicht
-              50 %.
+              The Long/Short/Chop columns show your hit rate per actual outcome —
+              that is where you see which day types your eye misses. Markets with
+              n&nbsp;&lt;&nbsp;20 are flagged: too little for a verdict. The
+              yardstick stays the market's base rate, not 50 %.
             </div>
           </>
         )}

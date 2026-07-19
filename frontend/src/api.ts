@@ -1,6 +1,6 @@
 /**
- * API-Client — Typen spiegeln backend/schemas/*.py.
- * Alle Aufrufe laufen über den Vite-Proxy (/api → :8020).
+ * API client — types mirror backend/schemas/*.py.
+ * All calls go through the Vite proxy (/api → :8020).
  */
 
 export interface MarketInfo {
@@ -161,7 +161,7 @@ async function jsonOrThrow(r: Response) {
       const body = await r.json()
       if (body.detail) detail = `${r.status}: ${body.detail}`
     } catch {
-      /* Körper nicht lesbar — Status reicht */
+      /* body not readable — status is enough */
     }
     throw new Error(detail)
   }
@@ -180,7 +180,7 @@ export function getTodayFeatures(
   return fetch(`/api/setup-search/today-features?${p}`).then(jsonOrThrow)
 }
 
-// ─── Heute-Analogie (heutiger Tag = Referenz) ───────────────────────────────
+// ─── Today analogy (today = the reference) ──────────────────────────────────
 
 export interface TodayAnalog {
   rank: number
@@ -239,7 +239,7 @@ export function postAnalyzeToday(market: string, topN = 10): Promise<TodayAnalog
   }).then(jsonOrThrow)
 }
 
-// ─── Setup-Suche ─────────────────────────────────────────────────────────────
+// ─── Setup Search ────────────────────────────────────────────────────────────
 
 export interface AnchorOption {
   key: string
@@ -408,7 +408,7 @@ export function getAtlas(
   return fetch(`/api/atlas/gallery?${p}`).then(jsonOrThrow)
 }
 
-// ─── Tages-Kontext (Slideshow-Detail mit Vorher/Nachher + 15m/5m) ───────────
+// ─── Day context (slideshow detail with before/after + 15m/5m) ──────────────
 
 export interface DayContextResponse {
   market: string

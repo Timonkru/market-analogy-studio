@@ -1,10 +1,10 @@
 /**
- * Market Analogy Studio — Board-Shell (Ausbaustufe 2)
+ * Market Analogy Studio — board shell
  *
- * Ein Korpus, drei Zugänge, eine Ergebnis-Grammatik (UI_SPEC.md):
- * [Heute] [Setup-Suche] [Atlas] [Training] auf EINEM Board.
- * Stufe 2 = Heute-Fluss mit echter Engine: Tageszustand, DTW-Zwillinge,
- * Ausgang-Statistik. Noch nicht gebaute Flächen bleiben ehrlich markiert.
+ * One corpus, four ways in, one result language:
+ * [Today] [Setup Search] [Atlas] [Training] on ONE board.
+ * Whichever way you come in, you get the same day cards, the same detail
+ * view with previous/next day, and the same outcome statistics.
  */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -18,8 +18,8 @@ import TrainingView from './TrainingView'
 type View = 'heute' | 'suche' | 'atlas' | 'training'
 
 const NAV: { id: View; label: string }[] = [
-  { id: 'heute', label: 'Heute' },
-  { id: 'suche', label: 'Setup-Suche' },
+  { id: 'heute', label: 'Today' },
+  { id: 'suche', label: 'Setup Search' },
   { id: 'atlas', label: 'Atlas' },
   { id: 'training', label: 'Training' },
 ]
@@ -36,16 +36,16 @@ export default function App() {
   const [markets, setMarkets] = useState<MarketInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string>('DAX')
-  // Querverbindungen zwischen den Zugängen (UI_SPEC)
+  // Cross-links between the ways in (UI_SPEC)
   const [atlasArchetype, setAtlasArchetype] = useState<string>('TREND_UP')
-  const [suchePreset, setSuchePreset] = useState<string[] | null>(null)
+  const [searchPreset, setSearchPreset] = useState<string[] | null>(null)
 
   const openAtlas = (archetype: string) => {
     setAtlasArchetype(archetype)
     setView('atlas')
   }
-  const openSucheMitArchetyp = (archetype: string) => {
-    setSuchePreset([archetype])
+  const openSearchWithArchetype = (archetype: string) => {
+    setSearchPreset([archetype])
     setView('suche')
   }
 
@@ -55,7 +55,7 @@ export default function App() {
       .catch((e) => setError(String(e.message ?? e)))
   }, [])
 
-  // Datenstand = jüngstes 15min-Range-Ende über alle Märkte
+  // Data status = latest 15min range end across all markets
   const dataUntil = useMemo(() => {
     if (!markets) return null
     let latest: string | null = null
@@ -76,10 +76,10 @@ export default function App() {
         <div className="data-status">
           <span className={`dot ${error ? 'bad' : 'ok'}`} />
           {error
-            ? 'Backend nicht erreichbar'
+            ? 'Backend unreachable'
             : markets
-              ? `${markets.length} Märkte · Daten bis ${fmtDate(dataUntil ?? undefined)}`
-              : 'verbinde …'}
+              ? `${markets.length} markets · data through ${fmtDate(dataUntil ?? undefined)}`
+              : 'connecting …'}
         </div>
       </header>
 
@@ -94,26 +94,26 @@ export default function App() {
           </button>
         ))}
         <div className="nav-footer">
-          Ein Korpus.
+          One corpus.
           <br />
-          Drei Zugänge.
+          Four ways in.
           <br />
-          Eine Ergebnis-Grammatik.
+          One result language.
         </div>
       </nav>
 
       <main className="main">
         {error ? (
           <div className="notice">
-            <strong>Backend nicht erreichbar.</strong>
+            <strong>Backend unreachable.</strong>
             <br />
-            Bitte über <code>dev.bat</code> starten — das startet API und
-            Oberfläche zusammen. Läuft die API, hilft Neuladen (F5).
+            Start it via <code>dev.bat</code> — that brings up the API and the
+            interface together. If the API is running, a reload (F5) usually helps.
             <br />
             <span style={{ color: 'var(--faint)' }}>Details: {error}</span>
           </div>
         ) : !markets ? (
-          <div className="notice loading">Lade Marktdaten …</div>
+          <div className="notice loading">Loading market data …</div>
         ) : view === 'heute' ? (
           <HeuteView
             markets={markets}
@@ -127,8 +127,8 @@ export default function App() {
             markets={markets.map((m) => m.id)}
             selected={selected}
             onSelect={setSelected}
-            presetArchetypes={suchePreset}
-            clearPreset={() => setSuchePreset(null)}
+            presetArchetypes={searchPreset}
+            clearPreset={() => setSearchPreset(null)}
           />
         ) : view === 'atlas' ? (
           <AtlasView
@@ -137,7 +137,7 @@ export default function App() {
             onSelect={setSelected}
             archetype={atlasArchetype}
             onArchetype={setAtlasArchetype}
-            onRefine={openSucheMitArchetyp}
+            onRefine={openSearchWithArchetype}
           />
         ) : (
           <TrainingView
@@ -150,12 +150,11 @@ export default function App() {
 
       <footer className="footer">
         <span>
-          Kontext-Werkzeug, kein Signal-Generator. Jede angezeigte Zahl ist
-          berechnet — keine Prognosen.
+          Context tool, not a signal generator. Every number shown is computed —
+          no forecasts.
         </span>
-        <span>Ausbaustufe 4 · lokal</span>
+        <span>Build stage 4 · local</span>
       </footer>
     </div>
   )
 }
-

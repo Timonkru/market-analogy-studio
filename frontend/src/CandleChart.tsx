@@ -1,8 +1,8 @@
 /**
- * SVG-Kerzenchart — ohne Chart-Bibliothek, damit das Produkt schlank
- * und offline-fähig bleibt. Immer mit Zeit- und Preis-Skala.
- * interactive: Scrollrad = Zoom (am Cursor verankert), Ziehen = Verschieben,
- * Doppelklick = Reset. Y-Skala folgt dem sichtbaren Ausschnitt.
+ * SVG candle chart — no chart library, so the product stays lean and works
+ * offline. Always with a time and a price scale.
+ * interactive: scroll = zoom (anchored at the cursor), drag = pan,
+ * double-click = reset. The y scale follows the visible window.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -15,19 +15,19 @@ interface Props {
   onrLow?: number | null
   windows?: AnchorWindow[]
   title?: string
-  /** Index bis zu dem die Überschneidung mit heute reicht (Markierungslinie). */
+  /** Index up to which the overlap with today reaches (marker line). */
   splitIndex?: number
-  /** [von, bis) — Kerzen außerhalb (Vortag/Folgetag) werden abgeblendet. */
+  /** [from, to) — candles outside (previous/next day) are dimmed. */
   focusRange?: [number, number]
-  /** Kerzen ab diesem Index NICHT zeichnen (Training: verdeckter Rest),
-   *  Chart-Fläche und Zeitachse bleiben aber auf voller Tageslänge. */
+  /** Do NOT draw candles from this index on (training: hidden remainder),
+   *  but keep the chart area and time axis at full day length. */
   hideFrom?: number
-  /** compact = kleinere Beschriftung für Galerie-Karten */
+  /** compact = smaller labels for gallery cards */
   compact?: boolean
-  /** Zoom + Pan aktivieren (für Detail-/Hero-Charts) */
+  /** Enable zoom + pan (for detail/hero charts) */
   interactive?: boolean
-  /** Deckel für die gerenderte Höhe in px (Chart wird dann nicht breiter
-   *  gezogen als das Seitenverhältnis erlaubt, sondern zentriert). */
+  /** Cap on the rendered height in px (the chart is then not stretched
+   *  wider than the aspect ratio allows, but centred instead). */
   maxHeightPx?: number
 }
 
@@ -63,19 +63,19 @@ export default function CandleChart({
   interactive = false,
   maxHeightPx,
 }: Props) {
-  // Sichtbarer Ausschnitt [i0, i1) — null = alles
+  // Visible window [i0, i1) — null = everything
   const [view, setView] = useState<[number, number] | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const dragRef = useRef<{ x: number; view: [number, number] } | null>(null)
 
   const nAll = candles.length
 
-  // Bei neuen Kerzen (Tag/Timeframe-Wechsel) Zoom zurücksetzen
+  // Reset zoom whenever the candles change (day/timeframe switch)
   useEffect(() => {
     setView(null)
   }, [candles])
 
-  // Scrollrad-Zoom braucht einen non-passive Listener (preventDefault)
+  // Scroll zoom needs a non-passive listener (preventDefault)
   useEffect(() => {
     const svg = svgRef.current
     if (!svg || !interactive || nAll === 0) return
@@ -101,7 +101,7 @@ export default function CandleChart({
   }, [interactive, nAll])
 
   if (!nAll) {
-    return <div className="chart-empty">keine Kerzen</div>
+    return <div className="chart-empty">no candles</div>
   }
 
   const [i0, i1] = view ?? [0, nAll]
@@ -113,23 +113,23 @@ export default function CandleChart({
   const padT = 10
   const padB = compact ? 12 : 16
   const fs = compact ? 6.5 : 8
-  // Chart-FENSTER bleibt beim Zoomen konstant (Breite haengt an der
-  // GESAMT-Kerzenzahl); nur der Inhalt skaliert: Kerzenbreite dynamisch.
+  // The chart WINDOW stays constant while zooming (width depends on the
+  // TOTAL candle count); only the content scales: candle width is dynamic.
   const width = padL + padR + nAll * 8
   const step = (width - padL - padR) / n
   const bodyW = Math.max(1.5, Math.min(step * 0.62, step - 1))
 
-  // Y-Skala nur aus den tatsächlich gezeichneten Kerzen
+  // Y scale from the actually drawn candles only
   const drawn = hideFrom != null ? vis.filter((_, li) => li + i0 < hideFrom) : vis
   const scaleBase = drawn.length ? drawn : vis
   let lo = Math.min(...scaleBase.map((c) => c.low))
   let hi = Math.max(...scaleBase.map((c) => c.high))
-  // ONR nur in die Skala zwingen, wenn nicht gezoomt ist
+  // Force the ONR into the scale only when not zoomed
   if (!view && onrHigh != null) hi = Math.max(hi, onrHigh)
   if (!view && onrLow != null) lo = Math.min(lo, onrLow)
   const span = hi - lo || 1
   const y = (v: number) => padT + ((hi - v) / span) * (height - padT - padB)
-  const x = (li: number) => padL + li * step + step / 2 // li = lokaler Index
+  const x = (li: number) => padL + li * step + step / 2 // li = local index
   const plotRight = padL + n * step
 
   const nTicks = 4
@@ -142,7 +142,7 @@ export default function CandleChart({
     timeIdx.push(Math.round((i * (n - 1)) / Math.max(nTimeLabels - 1, 1)))
   }
 
-  // Anker-Fenster (globale Zeit → lokale Indizes)
+  // Anchor windows (global time → local indices)
   const times = vis.map((c) => new Date(c.timestamp).getTime())
   const winRects = windows
     .map((w) => {
@@ -191,8 +191,8 @@ export default function CandleChart({
       }
     : undefined
 
-  // Höhen-Deckel: Breite so begrenzen, dass die gerenderte Höhe (Breite ×
-  // height/width) maxHeightPx nicht überschreitet — ohne Verzerrung.
+  // Height cap: limit the width so the rendered height (width ×
+  // height/width) never exceeds maxHeightPx — without distortion.
   const wrapStyle =
     maxHeightPx != null
       ? { maxWidth: `${Math.round((width / height) * maxHeightPx)}px` }
@@ -207,9 +207,9 @@ export default function CandleChart({
             <button
               className="chart-reset"
               onClick={() => setView(null)}
-              title="Zoom zurücksetzen (auch Doppelklick)"
+              title="Reset zoom (double-click works too)"
             >
-              ⟲ {i1 - i0} Kerzen
+              ⟲ {i1 - i0} candles
             </button>
           )}
         </div>
@@ -343,7 +343,7 @@ export default function CandleChart({
               fill="var(--accent)"
               fontFamily="var(--mono)"
             >
-              jetzt
+              now
             </text>
           </g>
         )}
@@ -372,13 +372,13 @@ export default function CandleChart({
         })}
       </svg>
       {interactive && (
-        <div className="chart-hint">Scrollrad = Zoom · Ziehen = Verschieben · Doppelklick = Reset</div>
+        <div className="chart-hint">Scroll = zoom · Drag = pan · Double-click = reset</div>
       )}
     </div>
   )
 }
 
-/** Kleine Verlaufs-Sparkline aus normalisierten Closes (0..1). */
+/** Small sparkline from normalized closes (0..1). */
 export function Sparkline({
   values,
   reference,
