@@ -6,9 +6,8 @@ Ported from app.py compute_market_overview logic.
 import numpy as np
 import logging
 from datetime import datetime
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request
 
-from auth.supabase_jwt import require_pro_access, AuthUser
 from engine.data_loader import load_market_data_with_live, get_available_markets
 from engine.preprocessor import extract_all_day_features, normalize_minmax, detect_today_features
 from engine.similarity_engine import find_similar_days, compute_outcome_stats, rerank_by_today_start
@@ -123,7 +122,6 @@ def _analyze_single_market(
 async def get_overview(
     req: OverviewRequest,
     request: Request,
-    user: AuthUser = Depends(require_pro_access),
 ):
     """Multi-market overview with compact analysis per market."""
     config = request.app.state.config

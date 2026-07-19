@@ -13,9 +13,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
-# .env MUSS vor den Router-Imports geladen sein: engine/data_loader loest
-# DATA_DIR zur Import-Zeit auf. Expliziter Pfad, damit der Start aus jedem
-# Arbeitsverzeichnis funktioniert (Studio-Konsolidierung 2026-07-19).
+# .env MUST be loaded before the router imports: engine/data_loader resolves
+# DATA_DIR at import time. Explicit path so that startup works from any
+# working directory (studio consolidation 2026-07-19).
 load_dotenv(Path(__file__).parent / ".env")
 
 from routers import health, markets, analyze, overview, setup_search, atlas, training  # noqa: E402

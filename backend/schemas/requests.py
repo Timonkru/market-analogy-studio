@@ -19,9 +19,9 @@ class AnalyzeRequest(BaseModel):
 
 
 class AnalyzeTodayRequest(BaseModel):
-    """Heute-Analogie: heutiger (Teil-)Tag als Referenz, Vortag nur Kontext."""
-    market: str = Field(..., description="Markt-ID, z. B. 'DAX'")
-    timeframe: str = Field("15min", description="'15min' oder '5min'")
+    """Today analogy: today's (partial) day as reference, previous day only context."""
+    market: str = Field(..., description="Market ID, e.g. 'DAX'")
+    timeframe: str = Field("15min", description="'15min' or '5min'")
     top_n: int = Field(10, ge=3, le=20)
 
 
@@ -59,7 +59,7 @@ class SetupSearchRequest(BaseModel):
     gap: str = Field("Any", description="'Any' | 'Gap Up' | 'Gap Down' | 'No Gap' | 'Big Gap Up' | 'Big Gap Down'")
     archetypes: list[str] = Field(
         default_factory=list,
-        description="Archetyp-Filter (TREND_UP, TREND_DOWN, V_REV_UP, V_REV_DOWN, WHIPSAW, CHOP, NORMAL); leer = alle",
+        description="Archetype filter (TREND_UP, TREND_DOWN, V_REV_UP, V_REV_DOWN, WHIPSAW, CHOP, NORMAL); empty = all",
     )
     events: list[str] = Field(default_factory=list, description="Event tags to filter, e.g. ['FOMC', 'NFP']")
     event_proximity: str = Field(
@@ -69,7 +69,7 @@ class SetupSearchRequest(BaseModel):
     # Output controls
     include_projection: bool = Field(True, description="Compute follow-up day outcome stats")
     max_results: int = Field(200, ge=1, le=2000, description="Cap on number of matching days returned")
-    offset: int = Field(0, ge=0, description="Treffer-Offset fuer Nachladen (Paging)")
+    offset: int = Field(0, ge=0, description="Match offset for loading more (paging)")
     # Auto-suggest: re-rank matches by similarity of their prev-day to YESTERDAY
     rank_by_yesterday: bool = Field(False, description="Re-rank matches by yesterday-similarity for top picks")
     top_matches: int = Field(5, ge=1, le=20, description="How many top matches to flag")

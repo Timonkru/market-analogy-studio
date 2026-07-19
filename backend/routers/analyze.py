@@ -5,9 +5,8 @@ Ported from the Streamlit app.py orchestration logic.
 
 import numpy as np
 from datetime import datetime
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request
 
-from auth.supabase_jwt import require_pro_access, AuthUser
 from engine.data_loader import load_market_data_with_live
 from engine.preprocessor import extract_all_day_features, normalize_minmax, detect_today_features
 from engine.similarity_engine import (
@@ -22,14 +21,14 @@ from schemas.responses import (
 
 router = APIRouter(tags=["analyze"])
 
-# Prozess-Cache fuer die teure Tages-Feature-Extraktion (Python-Loop ueber
-# ~3400 Tage bei 13 Jahren Historie ≈ 40s). Key enthaelt letzten Timestamp
-# und Zeilenzahl -> invalidiert sich selbst, sobald neue Daten da sind.
+# Process cache for the expensive day-feature extraction (Python loop over
+# ~3400 days for 13 years of history ≈ 40s). The key contains the last timestamp
+# and the row count -> invalidates itself as soon as new data arrives.
 _FEATURES_CACHE: dict = {}
 
 
 def _get_tagged_features(market: str, timeframe: str):
-    """Alle Tages-Features inkl. Event-Tagging, prozessweit gecacht."""
+    """All day features incl. event tagging, cached process-wide."""
     df = load_market_data_with_live(market, timeframe, auto_update=False)
     if df is None or df.empty:
         return None
@@ -162,13 +161,12 @@ def _sf(v) -> float | None:
 async def analyze_today(
     req: AnalyzeTodayRequest,
     request: Request,
-    user: AuthUser = Depends(require_pro_access),
 ):
-    """Timons Heute-Logik: der heutige (Teil-)Tag ist die Referenz.
+    """Timon's Today logic: today's (partial) day is the reference.
 
-    Automatisch die historischen Tage mit der groessten Ueberschneidung zu den
-    heute gedruckten Kerzen finden. Der Vortag geht nur als Kontext ein.
-    Kein Folgetag: der Analog-Tag selbst zeigt, wie es weiterging.
+    Automatically find the historical days with the largest overlap with the
+    candles printed today. The previous day only enters as context.
+    No next day: the analog day itself shows how it went on.
     """
     all_features = _get_tagged_features(req.market, req.timeframe)
     if all_features is None:
@@ -183,7 +181,7 @@ async def analyze_today(
 
     results = find_today_analogs(today, prev_day, all_features, top_n=req.top_n)
 
-    # Archetyp-Lookup (Daily-Features); leer = keine Badges, kein Hard-Fail
+    # Archetype lookup (daily features); empty = no badges, no hard fail
     arch_by_date: dict[str, str] = {}
     try:
         from engine import setup_search as ss
@@ -195,13 +193,13 @@ async def analyze_today(
             }
     except Exception as e:
         import logging
-        logging.getLogger(__name__).warning(f"Archetyp-Lookup fehlgeschlagen: {e}")
+        logging.getLogger(__name__).warning(f"Archetype lookup failed: {e}")
 
     current_price = float(today["closes"][-1])
 
-    # Tag komplett = Datum liegt vor dem Server-Heute. Dann gibt es keinen
-    # echten Resthorizont mehr — die 0-9 Kerzen Tageslaengen-Differenz der
-    # Analogtage waeren nur Rauschen, keine Rest-Statistik.
+    # Day complete = the date is before the server's today. Then there is no
+    # real remaining horizon left — the 0-9 candle day-length difference of the
+    # analog days would be pure noise, not remainder statistics.
     is_complete = today["date"] != datetime.now().strftime("%Y-%m-%d")
 
     analogs: list[TodayAnalog] = []
@@ -285,7 +283,6 @@ async def analyze_today(
 async def run_analysis(
     req: AnalyzeRequest,
     request: Request,
-    user: AuthUser = Depends(require_pro_access),
 ):
     """Run the full similarity analysis pipeline."""
     config = request.app.state.config
@@ -348,8 +345,8 @@ async def run_analysis(
     # 9. Compute outcome statistics
     stats = compute_outcome_stats(results, ref_open=ref_open)
 
-    # 10. Archetyp-Lookup aus den Daily-Features (Tages-Atlas-Klassifikator).
-    # Fehlen die Features, bleiben die Badges einfach leer — kein Hard-Fail.
+    # 10. Archetype lookup from the daily features (day atlas classifier).
+    # If the features are missing, the badges simply stay empty — no hard fail.
     arch_by_date: dict[str, str] = {}
     try:
         from engine import setup_search as ss
@@ -361,7 +358,7 @@ async def run_analysis(
             }
     except Exception as e:
         import logging
-        logging.getLogger(__name__).warning(f"Archetyp-Lookup fehlgeschlagen: {e}")
+        logging.getLogger(__name__).warning(f"Archetype lookup failed: {e}")
 
     # 11. Build response
     similar_days_response = []

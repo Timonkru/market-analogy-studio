@@ -1,6 +1,6 @@
 @echo off
-rem Market Analogy Studio - Entwicklungsstart (Doppelklick)
-rem Startet Backend (FastAPI :8020) + Frontend (Vite :5173) und oeffnet den Browser.
+rem Market Analogy Studio - development start (double-click)
+rem Starts backend (FastAPI :8020) and frontend (Vite :5173), then opens the browser.
 title Market Analogy Studio
 
 start "Studio API :8020" cmd /k "cd /d %~dp0backend && python -m uvicorn main:app --host 127.0.0.1 --port 8020"

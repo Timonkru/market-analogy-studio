@@ -1,18 +1,17 @@
 """
-Atlas-Router — Archetyp-Galerie (Zugang 3 der UI_SPEC).
+Atlas router — archetype gallery (access point 3 of the UI_SPEC).
 
 GET /atlas/gallery?market=DAX&archetype=TREND_UP&limit=24&offset=0
-Liefert die Tage einer Archetyp-Kategorie, sortiert nach Typikalität
-(klarste Fälle zuerst, wie im KasseRL-Tages-Atlas), inkl. Session-Kerzen
-für Mini-Charts und Basisraten über den gesamten Korpus.
+Returns the days of an archetype category, sorted by typicality
+(clearest cases first, as in the KasseRL Tages-Atlas (day atlas)), incl. session
+candles for mini charts and base rates over the whole corpus.
 """
 
 import logging
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from auth.supabase_jwt import require_pro_access, AuthUser
 from engine import setup_search as ss
 from engine.archetype import CATS
 from schemas.responses import AtlasDay, AtlasResponse, OHLCCandle
@@ -24,23 +23,22 @@ router = APIRouter(tags=["atlas"], prefix="/atlas")
 
 @router.get("/gallery", response_model=AtlasResponse)
 async def gallery(
-    market: str = Query(..., description="Markt-ID, z. B. DAX"),
+    market: str = Query(..., description="Market ID, e.g. DAX"),
     archetype: str = Query(..., description="TREND_UP | TREND_DOWN | V_REV_UP | V_REV_DOWN | WHIPSAW | CHOP | NORMAL"),
     limit: int = Query(24, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    timeframe: str = Query("15min", description="'15min' oder '5min'"),
-    user: AuthUser = Depends(require_pro_access),
+    timeframe: str = Query("15min", description="'15min' or '5min'"),
 ):
     if archetype not in CATS:
-        raise HTTPException(status_code=422, detail=f"Unbekannter Archetyp: {archetype}")
+        raise HTTPException(status_code=422, detail=f"Unknown archetype: {archetype}")
     try:
         df = ss.load_daily_features(market)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail=f"Keine Daily-Features für {market}")
+        raise HTTPException(status_code=404, detail=f"No daily features for {market}")
     if "archetype" not in df.columns:
         raise HTTPException(
             status_code=409,
-            detail=f"Features für {market} ohne Archetyp-Spalte — bitte neu bauen",
+            detail=f"Features for {market} without archetype column — please rebuild",
         )
 
     classified = df[df["archetype"].notna()]

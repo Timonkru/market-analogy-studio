@@ -31,8 +31,8 @@ except ImportError:
     create_sample_calendar = lambda: pd.DataFrame()
 
 ROOT = Path(__file__).parent.parent
-# DATA_DIR-Env = gemeinsamer Datenordner (Studio-Konvention, wie data_loader
-# und setup_search); Fallback: backend/data
+# DATA_DIR env = shared data folder (studio convention, like data_loader
+# and setup_search); fallback: backend/data
 _DATA_BASE = Path(os.getenv('DATA_DIR', str(ROOT / 'data')))
 DATA_DIR = _DATA_BASE / 'processed'
 OUT_DIR = _DATA_BASE / 'features'
@@ -421,7 +421,7 @@ def build_features(market):
 
     rows = []
     prev_d = None
-    session_ranges = []  # rollierender Session-Range-Speicher fuer Archetyp-ATR
+    session_ranges = []  # rolling session-range store for the archetype ATR
     anchor_prefixes = []
     if 'eu' in cfg['anchors']:  anchor_prefixes += [a for a, *_ in EU_ANCHORS_5M] + [a for a, *_ in EU_ANCHORS_15M]
     if 'us' in cfg['anchors']:  anchor_prefixes += [a for a, *_ in US_ANCHORS_5M] + [a for a, *_ in US_ANCHORS_15M]
@@ -453,9 +453,9 @@ def build_features(market):
 
         feats.update(extract_session_levels(ds, prev_ds, df15_main, cfg))
 
-        # Archetyp (Tages-Atlas-Klassifikator, 1:1 aus KasseRL) auf Session-M5.
-        # session_ranges wird nur mit vollwertigen Sessions (>=48 M5-Bars)
-        # gefuellt — identisch zum Atlas-Generator.
+        # Archetype (Tages-Atlas (day atlas) classifier, 1:1 from KasseRL) on session M5.
+        # session_ranges is only filled with full sessions (>=48 M5 bars)
+        # — identical to the day atlas generator.
         if day_metrics is not None:
             a_open = cfg.get('trading_day_open', cfg['onr_today'])
             s0 = localize(ds, *a_open, df5_main.index.tz)

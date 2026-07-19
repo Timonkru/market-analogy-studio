@@ -1,50 +1,50 @@
 # Market Analogy Studio
 
-**Der heutige Handelstag gegen dreizehn Jahre echter Marktdaten.**
-Kein Signalgenerator — ein Werkzeug, das zeigt, wie Tage wie dieser
-historisch weiterliefen.
+**Today's trading day against thirteen years of real market data.**
+Not a signal generator — a tool that shows how days like this one played out
+historically.
 
-Lokale Desktop-Anwendung: FastAPI-Backend + React-Oberfläche, Daten und
-Auswertung bleiben auf dem eigenen Rechner.
+A local desktop application: FastAPI backend plus a React interface. Data and
+analysis stay on your own machine.
 
-![Heute](docs/screenshots/01-heute.png)
+![Today](docs/screenshots/01-heute.png)
 
 ---
 
-## Ein Korpus, vier Zugänge, eine Ergebnis-Sprache
+## One corpus, four ways in, one result language
 
-Dieselben Handelstage lassen sich auf vier Arten befragen. Egal welcher Weg:
-Es erscheinen dieselben Tageskarten, dieselbe Detailansicht mit Vortag und
-Folgetag, dieselbe Ausgangsstatistik.
+The same trading days can be interrogated four ways. Whichever route you take,
+you get the same day cards, the same detail view with previous and next day,
+the same outcome statistics.
 
-| Zugang | Frage |
+| Access point | Question |
 |---|---|
-| **Heute** | „Welcher Tag der Historie überschneidet sich am stärksten mit heute?" |
-| **Setup-Suche** | „Alle Tage mit Bedingung X und Y?" |
-| **Atlas** | „Zeig mir alle Whipsaw-Tage." |
-| **Training** | „Wie gut ist mein Auge wirklich?" |
+| **Today** | "Which day in history overlaps most with today?" |
+| **Setup Search** | "All days matching condition X and Y?" |
+| **Atlas** | "Show me every whipsaw day." |
+| **Training** | "How good is my eye, really?" |
 
-### Setup-Suche — Regel-Kohorten
+### Setup Search — rule-based cohorts
 
-Anker wählen (EU 1st 15min, US 2nd, …), Eigenschaften ankreuzen, dazu Gap,
-Wochentag, Archetyp und Events. Ergebnis ist eine testbare Kohorte mit
-Folgetag-Projektion und Konditional-Tabellen.
+Pick an anchor (EU 1st 15min, US 2nd, …), tick properties, add gap, weekday,
+archetype and events. The result is a testable cohort with a next-day
+projection and conditional tables.
 
-![Setup-Suche](docs/screenshots/02-setup-suche.png)
+![Setup Search](docs/screenshots/02-setup-suche.png)
 
-### Atlas — Archetypen-Galerie
+### Atlas — archetype gallery
 
-Trend, V-Reversal, Whipsaw, Chop — klassifiziert über Pfad-Effizienz,
-Schlusskurs-Lage, Range zur ATR, Timing der Extreme und Doppel-Break.
-Sortiert nach Typikalität, die klarsten Fälle zuerst, mit Basisraten.
+Trend, V-reversal, whipsaw, chop — classified via path efficiency, close
+location, range-to-ATR, timing of the extremes and double break. Sorted by
+typicality, clearest cases first, with base rates.
 
 ![Atlas](docs/screenshots/03-atlas.png)
 
-### Training — das Auge messen
+### Training — measure your eye
 
-Zufälliger historischer Tag, verdeckt ab der 2. oder 7. Kerze. Long, Short
-oder Chop? Aufgelöst wird gegen eine mechanische Definition des
-Tagesausgangs — und ausgewertet gegen die **Basisrate**, nicht gegen 50 %.
+A random historical day, hidden from the 2nd or 7th candle on. Long, short or
+chop? Resolution runs against a mechanical definition of the day's outcome —
+and is scored against the **base rate**, not against 50 %.
 
 ![Training](docs/screenshots/05-training-aufloesung.png)
 
@@ -52,7 +52,7 @@ Tagesausgangs — und ausgewertet gegen die **Basisrate**, nicht gegen 50 %.
 
 ## Installation
 
-Voraussetzungen: **Python 3.10+** und **Node 18+**.
+Requirements: **Python 3.10+** and **Node 18+**.
 
 ```bash
 git clone https://github.com/Timonkru/market-analogy-studio.git
@@ -62,35 +62,35 @@ pip install -r backend/requirements.txt
 npm --prefix frontend install
 ```
 
-### Daten besorgen
+### Bring your own data
 
-Das Repo enthält **keine Kursdaten** — die musst du selbst beziehen. Erwartet
-werden Parquet-Dateien unter `DATA_DIR`:
-
-```
-data/processed/{MARKT}_5min.parquet
-data/processed/{MARKT}_15min.parquet
-```
-
-Jede Datei: DatetimeIndex (tz-aware, UTC) und die Spalten
-`open, high, low, close, volume`. Quelle ist beliebig — im Original stammen
-die Daten von Dukascopy. Den Pfad setzt du in `backend/.env`:
+This repository contains **no price data** — you supply it. Expected are
+parquet files under `DATA_DIR`:
 
 ```
-DATA_DIR=C:/pfad/zu/deinen/daten
+data/processed/{MARKET}_5min.parquet
+data/processed/{MARKET}_15min.parquet
 ```
 
-Die Tages-Features (`data/features/{MARKT}_daily.parquet`) baut das Backend
-beim ersten Zugriff auf einen Markt selbst — das dauert einmalig
-20–40 Sekunden pro Markt, danach läuft es aus dem Cache.
+Each file needs a tz-aware `DatetimeIndex` (UTC) and the columns
+`open, high, low, close, volume`. The source is up to you; the original uses
+Dukascopy. Point the backend at your directory in `backend/.env`:
 
-### Starten
+```
+DATA_DIR=C:/path/to/your/data
+```
+
+Daily features (`data/features/{MARKET}_daily.parquet`) are built by the
+backend on first access to a market — that takes 20–40 seconds per market
+once, then it serves from cache.
+
+### Run
 
 ```bash
-./dev.bat          # Windows: startet Backend (:8020) und UI (:5173)
+./dev.bat          # Windows: starts backend (:8020) and UI (:5173)
 ```
 
-Oder von Hand:
+Or manually:
 
 ```bash
 cd backend && python -m uvicorn main:app --port 8020
@@ -99,48 +99,49 @@ npm --prefix frontend run dev
 
 ---
 
-## Unterstützte Märkte
+## Supported markets
 
-Indizes DAX · FTSE · NQ · DOW · HK50 · JPN225 —
+Indices DAX · FTSE · NQ · DOW · HK50 · JPN225 —
 Forex EURUSD · GBPUSD · USDJPY · AUDUSD · USDCHF · USDCAD —
-Rohstoffe GOLD · SILVER · COPPER · OIL
+Commodities GOLD · SILVER · COPPER · OIL
 
-Sessions, Overnight-Ranges und Anker-Kerzen sind je Markt in **lokaler
-Handelszeit** definiert (`backend/engine/feature_extractor.py`), nicht
-pauschal in UTC. Eigene Märkte ergänzt man dort plus in
+Sessions, overnight ranges and anchor candles are defined per market in
+**local trading time** (`backend/engine/feature_extractor.py`), not blanket
+UTC. To add your own market, extend that file plus
 `backend/engine/setup_search.py`.
 
 ---
 
-## Haltung
+## Principles
 
-- **Jede Zahl ist gerechnet, keine ist dekorativ.** Kleine Stichproben werden
-  als nicht belastbar markiert, Statistiken tragen ihr n.
-- **Benchmarks stehen daneben.** Eine Trefferquote ohne Basisrate ist wertlos.
-- **Keine Prognose-Sprache.** „X von Y Tagen endeten so" — nie „der Markt wird".
+- **Every number is computed, none is decorative.** Small samples are flagged
+  as unreliable; statistics carry their n.
+- **Benchmarks sit next to the numbers.** A hit rate without a base rate is
+  worthless.
+- **No forecast language.** "X of Y days ended this way" — never "the market
+  will".
 
-## Ehrliche Vorbehalte
+## Honest caveats
 
-- **Archetyp-Schwellen sind heuristisch** und auf Index-Cash-Sessions
-  kalibriert (DAX/FTSE/NQ/DOW). Auf FX, Metallen und Asien laufen sie
-  unverändert mit — ungeprüft, ob sie dort sinnvoll trennen.
-- **Drei Tages-Definitionen nebeneinander:** Session (Feature-Extraktor),
-  Kalendertag (Ähnlichkeits-Preprocessor) und `MARKET_SESSION`
-  (Suche/Training). Dadurch weichen „Tages-%" und Basisraten je nach Ansicht
-  ab. Vereinheitlichung steht aus.
-- **Die Test-Wahrheit im Training** ist EINE mechanische Definition von „wie
-  endete der Tag" — kein Setup-R, kein Backtest-Ergebnis.
-- **Ähnlichkeit ist deskriptiv.** Dass historische Tage ähnlich aussahen,
-  sagt nichts über künftige Kurse.
+- **Archetype thresholds are heuristic** and calibrated on index cash sessions
+  (DAX/FTSE/NQ/DOW). They run unchanged on FX, metals and Asian indices —
+  untested whether they separate meaningfully there.
+- **Three day definitions coexist:** session (feature extractor), calendar day
+  (similarity preprocessor) and `MARKET_SESSION` (search/training). As a
+  result, "day %" and base rates differ between views. Unifying them is open
+  work.
+- **The training ground truth** is ONE mechanical definition of "how the day
+  ended" — not a setup R-multiple, not a backtest result.
+- **Similarity is descriptive.** That historical days looked alike says
+  nothing about future prices.
 
-Dies ist ein Kontext-Werkzeug, kein Signal-Generator und keine
-Anlageberatung.
+This is a context tool, not a signal generator, and not investment advice.
 
 ---
 
-## Lizenz
+## License
 
-[AGPL-3.0](LICENSE) — frei nutzbar, veränderbar und weitergebbar; wer eine
-veränderte Fassung verbreitet oder als Dienst anbietet, muss den Quelltext
-ebenfalls offenlegen. Für abweichende (kommerzielle) Lizenzierung:
+[AGPL-3.0](LICENSE) — free to use, modify and redistribute; anyone
+distributing a modified version or offering it as a service must publish
+their source as well. For different (commercial) licensing:
 [kruegeralgorithms.com](https://trading-website-five-lime.vercel.app).

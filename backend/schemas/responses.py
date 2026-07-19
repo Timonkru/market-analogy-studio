@@ -54,7 +54,7 @@ class SimilarDay(BaseModel):
     today_match_pct: float | None = None
     n_candles_compared: int | None = None
     original_rank: int | None = None
-    # Archetyp-Badges (Tages-Atlas-Klassifikator aus den Daily-Features)
+    # Archetype badges (day-atlas classifier, taken from the daily features)
     match_archetype: str | None = None
     next_archetype: str | None = None
 
@@ -337,28 +337,28 @@ class TodayFeaturesResponse(BaseModel):
     today_gap_direction: str = "No Data"
 
 
-# ─── Heute-Analogie (Timons Logik: HEUTE ist die Referenz) ──────────────────
+# ─── Today analogs (TODAY is the reference, not a next day) ─────────────────
 
 class TodayAnalog(BaseModel):
-    """Ein historischer Tag mit hoher Überschneidung zu heute."""
+    """A historical day with high overlap with today."""
     rank: int
     date: str
     features: DayFeatures
     candles: list[OHLCCandle]
     closes_normalized: list[float]
     archetype: str | None = None
-    overlap_pct: float                  # Überschneidung der ersten n Kerzen
+    overlap_pct: float                  # overlap of the first n candles
     n_candles_compared: int
-    prev_similarity_pct: float          # Vortag-Kontext (nur Referenz)
-    day_change_pct: float               # wie der Tag selbst endete
-    rest_change_pct: float | None = None  # ab Überschneidungspunkt bis Close
+    prev_similarity_pct: float          # previous-day context (reference only)
+    day_change_pct: float               # how the day itself ended
+    rest_change_pct: float | None = None  # from the overlap point to the close
     rest_high_pct: float | None = None
     rest_low_pct: float | None = None
     rest_candles: int = 0
 
 
 class RestOutcome(BaseModel):
-    """Wie die Analog-Tage ab dem Überschneidungspunkt weiterliefen."""
+    """How the analog days went on from the overlap point."""
     count: int
     bull: int = 0
     bear: int = 0
@@ -369,7 +369,7 @@ class RestOutcome(BaseModel):
     worst_change_pct: float = 0.0
     avg_high_pct: float = 0.0
     avg_low_pct: float = 0.0
-    target_close: float | None = None   # Punkte, von aktuellem Kurs gerechnet
+    target_close: float | None = None   # points, computed from the current price
     target_high: float | None = None
     target_low: float | None = None
 
@@ -381,19 +381,19 @@ class TodayAnalogsResponse(BaseModel):
     today_candles: list[OHLCCandle]
     today_closes_normalized: list[float]
     today_n_candles: int
-    today_is_complete: bool             # kein Resthorizont mehr vorhanden
+    today_is_complete: bool             # no remaining horizon left
     today_archetype: str | None = None
-    prev: DayFeatures | None = None     # der Vortag — nur Referenz
+    prev: DayFeatures | None = None     # the previous day — reference only
     current_price: float
     analogs: list[TodayAnalog]
     rest_outcome: RestOutcome | None = None
     computed_at: str
 
 
-# ─── Tages-Kontext (Vorher/Nachher-Chart, Slideshow-Detail) ─────────────────
+# ─── Day context (before/after chart, slideshow detail) ─────────────────────
 
 class DayContextResponse(BaseModel):
-    """Ein Handelstag mit Vortag- und Folgetag-Session für den Kontext-Chart."""
+    """A trading day with previous-day and next-day session for the context chart."""
     market: str
     date: str
     timeframe: str
@@ -408,10 +408,10 @@ class DayContextResponse(BaseModel):
     archetype: str | None = None
 
 
-# ─── Atlas (Archetyp-Galerie) ────────────────────────────────────────────────
+# ─── Atlas (archetype gallery) ───────────────────────────────────────────────
 
 class AtlasDay(BaseModel):
-    """Ein Tag der Archetyp-Galerie."""
+    """One day of the archetype gallery."""
     date: str
     weekday: int
     archetype: str
@@ -425,19 +425,19 @@ class AtlasDay(BaseModel):
 
 class AtlasResponse(BaseModel):
     market: str
-    archetype: str                    # angefragte Kategorie
-    counts: dict[str, int] = {}       # Basisraten: Tage je Archetyp (ganzer Korpus)
-    n_total: int = 0                  # klassifizierte Tage gesamt
-    n_category: int = 0               # Tage in der angefragten Kategorie
-    days: list[AtlasDay] = []         # sortiert nach Typikalitaet (klarste zuerst)
+    archetype: str                    # requested category
+    counts: dict[str, int] = {}       # base rates: days per archetype (whole corpus)
+    n_total: int = 0                  # classified days in total
+    n_category: int = 0               # days in the requested category
+    days: list[AtlasDay] = []         # sorted by typicality (clearest first)
     offset: int = 0
     limit: int = 0
 
 
-# ─── Training (Auge-Trainer) ─────────────────────────────────────────────────
+# ─── Training (eye trainer) ──────────────────────────────────────────────────
 
 class TrainingBaseRates(BaseModel):
-    """Ehrlicher Benchmark: Klassenverteilung der Test-Wahrheit im Korpus."""
+    """Honest benchmark: class distribution of the test truth in the corpus."""
     n: int
     long_n: int
     short_n: int
@@ -449,15 +449,15 @@ class TrainingBaseRates(BaseModel):
 
 class TrainingRoundResponse(BaseModel):
     market: str
-    date: str                     # Frontend zeigt das Datum erst bei Auflösung
+    date: str                     # the frontend only shows the date on resolution
     weekday: int
-    candles: list[OHLCCandle]     # volle Session; Frontend verdeckt ab Cut
-    onr_candles: list[OHLCCandle] = []  # Overnight-Kerzen VOR der Session
+    candles: list[OHLCCandle]     # full session; the frontend hides everything from the cut on
+    onr_candles: list[OHLCCandle] = []  # overnight candles BEFORE the session
     onr_high: float | None = None
     onr_low: float | None = None
     anchor_windows: list[AnchorWindow] = []
-    cut_index: int                # Default-Cut = Ende der 7. 15min-Kerze
-    truth: str                    # 'L' | 'S' | 'C' (mechanische Test-Wahrheit)
+    cut_index: int                # default cut = end of the 7th 15min candle
+    truth: str                    # 'L' | 'S' | 'C' (mechanical test truth)
     archetype: str | None = None
     day_change_pct: float | None = None
     gap_direction: str = "No Data"

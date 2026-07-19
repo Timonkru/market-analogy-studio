@@ -1,27 +1,27 @@
 """
-Archetyp-Klassifikator — 1:1-Port aus KasseRL/tages_atlas_build.py (v2).
+Archetype classifier — 1:1 port of KasseRL/tages_atlas_build.py (v2).
 
-FRAGE: Welchem Tages-Archetyp entspricht eine Session?
+QUESTION: Which day archetype does a session correspond to?
 (TREND_UP/_DOWN, V_REV_UP/_DOWN, WHIPSAW, CHOP, NORMAL)
 
-Methode (identisch zum Tages-Atlas, damit Badges und Galerie dieselbe
-Wahrheit zeigen):
-  - Kennzahlen auf Session-M5-Bars; Effizienz auf M15-Closes (c5[2::3]),
-    exakt wie v1/v2 des Atlas -> gleiche Schwellen.
-  - ATR-Referenz = Mittel der letzten 20 Session-Ranges (min. 10 noetig).
-  - Doppel-Break = 1h-Opening-Range (12xM5) spaeter beidseitig gebrochen.
-  - Inkl. Grind-Trend-Formregel (Timons Fund 2026-07-11, DOW 2020-03-04).
+Method (identical to the Tages-Atlas (day atlas), so that badges and gallery
+show the same truth):
+  - Metrics on session M5 bars; efficiency on M15 closes (c5[2::3]),
+    exactly like v1/v2 of the day atlas -> same thresholds.
+  - ATR reference = mean of the last 20 session ranges (min. 10 required).
+  - Double break = 1h opening range (12xM5) later broken on both sides.
+  - Incl. grind trend shape rule (Timon's finding 2026-07-11, DOW 2020-03-04).
 
-Caveats: Schwellen heuristisch, kalibriert auf Index-Cash-Sessions
-(DAX/FTSE/NQ/DOW). Anwendung auf FX/Metalle/Asien = offener Review-Punkt
-mit Timon (Archetyp-Schwellen). Mind. 48 M5-Bars pro Session, sonst None.
+Caveats: thresholds are heuristic, calibrated on index cash sessions
+(DAX/FTSE/NQ/DOW). Application to FX/metals/Asia = open review point
+with Timon (archetype thresholds). At least 48 M5 bars per session, else None.
 """
 
 import numpy as np
 
 CATS = ["TREND_UP", "TREND_DOWN", "V_REV_UP", "V_REV_DOWN", "WHIPSAW", "CHOP", "NORMAL"]
 
-# Kurz-Labels fuer UI-Badges
+# Short labels for UI badges
 CAT_LABELS = {
     "TREND_UP": "Trend ↑",
     "TREND_DOWN": "Trend ↓",
@@ -32,14 +32,14 @@ CAT_LABELS = {
     "NORMAL": "Normal",
 }
 
-MIN_BARS_5M = 48  # wie Atlas: unter 4h Session keine Klassifikation
+MIN_BARS_5M = 48  # like the day atlas: no classification for sessions under 4h
 
 
 def day_metrics(o5, h5, l5, c5, atr):
-    """Kennzahlen einer Session aus M5-Arrays. None wenn nicht berechenbar.
+    """Metrics of a session from M5 arrays. None if not computable.
 
-    atr = Mittel der letzten 20 Session-Ranges VOR diesem Tag (>=10 Werte),
-    sonst NaN uebergeben -> None.
+    atr = mean of the last 20 session ranges BEFORE this day (>=10 values),
+    otherwise pass NaN -> None.
     """
     o5 = np.asarray(o5, dtype=float)
     h5 = np.asarray(h5, dtype=float)
@@ -55,7 +55,7 @@ def day_metrics(o5, h5, l5, c5, atr):
     if not np.isfinite(atr) or atr <= 0 or rng <= 0:
         return None
 
-    # Effizienz auf M15-Closes (Schwellen-Kompatibilitaet zu Atlas v1)
+    # Efficiency on M15 closes (threshold compatibility with day atlas v1)
     c15 = c5[2::3]
     if len(c15) < 12:
         return None
@@ -84,16 +84,16 @@ def day_metrics(o5, h5, l5, c5, atr):
 
 
 def classify_day(m):
-    """Archetyp aus Kennzahlen — Schwellen unveraendert aus tages_atlas_build."""
+    """Archetype from metrics — thresholds unchanged from tages_atlas_build."""
     if (m["eff"] >= 0.40 and m["rng_atr"] >= 1.05 and
             m["clv"] >= 0.78 and m["openpos"] <= 0.35):
         return "TREND_UP"
     if (m["eff"] >= 0.40 and m["rng_atr"] >= 1.05 and
             m["clv"] <= 0.22 and m["openpos"] >= 0.65):
         return "TREND_DOWN"
-    # Grind-Trend (Timons Fund 2026-07-11, DOW 2020-03-04): Basing-Morgen drueckt
-    # die Pfad-Effizienz unter die Schwelle, obwohl Low frueh + High spaet +
-    # Close am Extrem = klarer Trendtag. Form-Regel statt Effizienz.
+    # Grind trend (Timon's finding 2026-07-11, DOW 2020-03-04): a basing morning
+    # pushes path efficiency below the threshold, even though low early + high late +
+    # close at the extreme = clear trend day. Shape rule instead of efficiency.
     if (m["rng_atr"] >= 1.2 and m["clv"] >= 0.88 and m["openpos"] <= 0.45 and
             m["t_lo_frac"] <= 0.35 and m["t_hi_frac"] >= 0.75):
         return "TREND_UP"
@@ -115,7 +115,7 @@ def classify_day(m):
 
 
 def typicality(cat, m):
-    """Wie klar ein Tag seinen Archetyp zeigt (Sortierung der Galerie)."""
+    """How clearly a day shows its archetype (sort order of the gallery)."""
     if cat in ("TREND_UP", "TREND_DOWN"):
         edge = m["clv"] if cat == "TREND_UP" else 1 - m["clv"]
         return m["eff"] + edge + 0.25 * m["rng_atr"]

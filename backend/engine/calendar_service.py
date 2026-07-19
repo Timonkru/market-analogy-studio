@@ -1,6 +1,6 @@
 """
-Calendar Service - Economic Calendar & Event-Matching.
-Lädt wirtschaftliche Events (FOMC, NFP, CPI etc.) und taggt Handelstage damit.
+Calendar service - economic calendar & event matching.
+Loads economic events (FOMC, NFP, CPI etc.) and tags trading days with them.
 """
 
 import json
@@ -13,7 +13,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-# DATA_DIR-Env = gemeinsamer Datenordner (Studio-Konvention)
+# DATA_DIR env = shared data folder (studio convention)
 CALENDAR_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).parent.parent / "data"))) / "calendar"
 
 # Major recurring economic events and their typical schedule

@@ -1,6 +1,6 @@
 """
-Similarity Engine - DTW + Multi-Dimensional Scoring
-Findet historisch ähnliche Handelstage basierend auf mehreren Dimensionen.
+Similarity engine - DTW + multi-dimensional scoring
+Finds historically similar trading days based on several dimensions.
 """
 
 import numpy as np
@@ -159,16 +159,16 @@ def _normalize_minmax_local(arr: np.ndarray) -> np.ndarray:
 
 def today_start_distance(
     today_features: dict,
-    folgetag_features: dict,
+    next_day_features: dict,
     max_candles: int | None = None,
 ) -> tuple[float, int]:
     """
-    Compare opening candles of today with opening candles of a Folgetag.
+    Compare opening candles of today with opening candles of a next day.
     Uses RMSE on min-max normalized closes (equal length, no DTW needed).
     Returns (distance, n_candles_compared).
     """
     today_closes = today_features["closes"]
-    ft_closes = folgetag_features["closes"]
+    ft_closes = next_day_features["closes"]
 
     n = min(len(today_closes), len(ft_closes))
     if max_candles is not None:
@@ -193,7 +193,7 @@ def rerank_by_today_start(
     today_weight: float = 0.30,
 ) -> list[dict]:
     """
-    Re-rank results by comparing today's opening candles with each Folgetag's opening.
+    Re-rank results by comparing today's opening candles with each next day's opening.
     Adds today_match_pct, n_candles_compared, original_rank, combined_score to each result.
     """
     for i, result in enumerate(similar_results):
@@ -337,17 +337,17 @@ def find_similar_days(
     """
     Main entry point: find the most similar historical days.
 
-    WICHTIG: Die Logik vergleicht den REFERENZTAG (z.B. gestern) mit historischen
-    Tagen und liefert den FOLGETAG jedes Matches als Prognose.
+    IMPORTANT: the logic compares the REFERENCE DAY (e.g. yesterday) with historical
+    days and returns the NEXT DAY of each match as the outcome.
 
-    Ablauf:
-    1. Pre-filter candidates (nur Tage die einen Folgetag haben)
+    Sequence:
+    1. Pre-filter candidates (only days that have a next day)
     2. Compute full similarity scores
-    3. Return top N ranked results mit Folgetag-Daten
+    3. Return top N ranked results with next-day data
 
-    Jedes Result enthält:
-    - "candidate": der ähnliche historische Tag (Match)
-    - "next_day": der Folgetag des Matches (= die Prognose)
+    Each result contains:
+    - "candidate": the similar historical day (match)
+    - "next_day": the next day of the match (= the outcome)
     """
     w = weights or DEFAULT_WEIGHTS
 
@@ -398,19 +398,19 @@ def find_today_analogs(
     w_events: float = 0.05,
 ) -> list[dict]:
     """
-    Timons Heute-Logik (Korrektur 19.07.2026): HEUTE ist die Referenz.
+    Timon's Today logic (correction 2026-07-19): TODAY is the reference.
 
-    Gesucht wird der historische Tag mit der groessten UEBERSCHNEIDUNG zu den
-    heute bereits gedruckten Kerzen (RMSE auf minmax-normierten Closes der
-    ersten n Kerzen). Der VORTAG dient nur als Kontext-Referenz: der Vortag
-    des Kandidaten wird mit unserem Vortag verglichen. Es wird KEIN Folgetag
-    gesucht — der Kandidaten-Tag selbst zeigt, wie solche Tage weiterliefen.
+    We look for the historical day with the largest OVERLAP with the candles
+    already printed today (RMSE on minmax-normalized closes of the first n
+    candles). The PREVIOUS DAY only serves as a context reference: the previous
+    day of the candidate is compared with our previous day. NO next day is
+    searched for — the candidate day itself shows how such days went on.
 
-    Events sind bewusst nur Tie-Breaker (5%): mit 15% dominierte der binaere
-    OPEX-Match die Rangliste und es kamen NUR OPEX-Freitage (Timons Befund
-    19.07.2026). Der Wochentag selbst geht NICHT in die Gewichtung ein.
+    Events are deliberately only a tie-breaker (5%): at 15% the binary OPEX
+    match dominated the ranking and ONLY OPEX Fridays came up (Timon's finding
+    2026-07-19). The weekday itself does NOT enter the weighting.
 
-    Rueckgabe je Treffer: candidate, cand_prev, pattern_dist, prev_dist,
+    Returned per match: candidate, cand_prev, pattern_dist, prev_dist,
     event_dist, total_score, overlap_pct, n_candles_compared.
     """
     n_today = len(today.get("closes", []))
@@ -418,7 +418,7 @@ def find_today_analogs(
         return []
 
     def _prev_context_dist(a: Optional[dict], b: Optional[dict]) -> float:
-        """Feature-Abstand zweier Vortage in [0, 1]; 0.5 wenn unbekannt."""
+        """Feature distance of two previous days in [0, 1]; 0.5 if unknown."""
         if a is None or b is None:
             return 0.5
         d_chg = min(abs(a.get("change_pct", 0) - b.get("change_pct", 0)) / 2.0, 1.0)
@@ -428,7 +428,7 @@ def find_today_analogs(
         return 0.35 * d_chg + 0.2 * d_rng + 0.25 * d_clv + 0.2 * d_dir
 
     def _event_dist(a: dict, b: dict) -> float:
-        """Event-Abstand: gleiche Event-Menge = 0, disjunkt = 1, beide leer = 0."""
+        """Event distance: same event set = 0, disjoint = 1, both empty = 0."""
         ea, eb = set(a.get("events", [])), set(b.get("events", []))
         if not ea and not eb:
             return 0.0
@@ -439,8 +439,8 @@ def find_today_analogs(
     for i, day in enumerate(all_days):
         if day["date"] == today["date"]:
             continue
-        # Kandidat braucht mindestens so viele Kerzen wie heute gedruckt sind,
-        # sonst ist "Ueberschneidung" nicht definiert (und kein Rest ablesbar).
+        # The candidate needs at least as many candles as have been printed today,
+        # otherwise "overlap" is not defined (and no remainder can be read off).
         if len(day.get("closes", [])) < n_today:
             continue
 
@@ -472,11 +472,11 @@ def compute_outcome_stats(similar_days: list[dict], ref_open: float = 0.0) -> di
     """
     Compute outcome statistics from the FOLLOW-UP DAYS (next_day) of similar days.
 
-    WICHTIG: Die Statistiken beziehen sich auf den FOLGETAG nach dem ähnlichen Tag,
-    nicht auf den ähnlichen Tag selbst. Das ist die eigentliche Prognose:
-    "Wenn gestern so aussah, was passierte am nächsten Tag?"
+    IMPORTANT: the statistics refer to the NEXT DAY after the similar day,
+    not to the similar day itself. That is the actual outcome:
+    "When yesterday looked like this, what happened on the next day?"
 
-    Wenn ref_open > 0 wird übergeben, werden Punkt-Targets berechnet.
+    If ref_open > 0 is passed, point targets are computed.
     """
     if not similar_days:
         return {"count": 0}
@@ -486,14 +486,14 @@ def compute_outcome_stats(similar_days: list[dict], ref_open: float = 0.0) -> di
     ranges = []
     gaps = []
 
-    # Für Punkt-Target-Berechnung: Sammle OHLC-Daten pro Richtung
+    # For point-target computation: collect OHLC data per direction
     bull_changes = []
     bear_changes = []
     range_changes = []
     bull_ranges = []
     bear_ranges = []
     range_ranges = []
-    # High/Low relative to open für Target-Berechnung
+    # High/low relative to open for target computation
     bull_high_pcts = []
     bull_low_pcts = []
     bear_high_pcts = []
@@ -562,8 +562,8 @@ def compute_outcome_stats(similar_days: list[dict], ref_open: float = 0.0) -> di
         "std_change_pct": np.std(changes),
     }
 
-    # --- Punkt-Targets pro Richtung ---
-    # Prozentuale Targets (unabhängig von ref_open)
+    # --- Point targets per direction ---
+    # Percentage targets (independent of ref_open)
     targets = {}
 
     if bull_changes:
@@ -596,7 +596,7 @@ def compute_outcome_stats(similar_days: list[dict], ref_open: float = 0.0) -> di
             "median_change_pct": np.median(range_changes),
         }
 
-    # Wenn ref_open bekannt: Punkt-Targets berechnen
+    # If ref_open is known: compute point targets
     if ref_open > 0:
         for key in ["bull", "bear", "range"]:
             if key in targets:

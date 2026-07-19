@@ -10,11 +10,11 @@ build/
 node_modules/
 frontend/dist/
 
-# Env & Logs
+# Env & logs
 .env
 *.log
 
-# OS/IDE
+# OS / IDE
 Thumbs.db
 .DS_Store
 .vscode/

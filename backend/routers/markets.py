@@ -1,8 +1,7 @@
 """Markets endpoint — list available markets with metadata."""
 
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request
 
-from auth.supabase_jwt import require_pro_access, AuthUser
 from engine.data_loader import get_available_markets, get_timeframe_daterange
 from schemas.responses import MarketsResponse, MarketInfo
 
@@ -12,7 +11,6 @@ router = APIRouter(tags=["markets"])
 @router.get("/markets", response_model=MarketsResponse)
 async def list_markets(
     request: Request,
-    user: AuthUser = Depends(require_pro_access),
 ):
     """List available markets with date ranges and metadata."""
     config = request.app.state.config

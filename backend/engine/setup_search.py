@@ -76,9 +76,9 @@ ANCHORS_JPN = [
 ]
 
 MARKET_ANCHORS: dict[str, list[tuple[str, str, str]]] = {
-    "DAX":    ANCHORS_EU + ANCHORS_US,   # XETRA + DAX-Future läuft bis 22:00 Berlin
+    "DAX":    ANCHORS_EU + ANCHORS_US,   # XETRA + DAX future runs until 22:00 Berlin
     "FTSE":   ANCHORS_EU + ANCHORS_US,
-    "NQ":     ANCHORS_EU + ANCHORS_US,   # NQ-Future 24h
+    "NQ":     ANCHORS_EU + ANCHORS_US,   # NQ future 24h
     "DOW":    ANCHORS_EU + ANCHORS_US,
     "GOLD":   ANCHORS_EU + ANCHORS_US + ANCHORS_GOLD,
     "EURUSD": ANCHORS_EU + ANCHORS_US + ANCHORS_FX,
@@ -957,7 +957,7 @@ def today_features(df: pd.DataFrame, market: str) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# YESTERDAY-SIMILARITY RE-RANKING ("Hot Shit Prognose")
+# YESTERDAY-SIMILARITY RE-RANKING ("hot shit outcome")
 # ─────────────────────────────────────────────────────────────────────────────
 def _yesterday_similarity(prev_day: pd.Series, yesterday: pd.Series) -> float:
     """Score how similar a candidate match's PREVIOUS day is to YESTERDAY (today-1).

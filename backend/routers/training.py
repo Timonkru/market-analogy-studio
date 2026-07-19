@@ -1,19 +1,19 @@
 """
-Training-Router — Auge-Trainer (Zugang 4 der UI_SPEC).
+Training router — eye trainer (access point 4 of the UI_SPEC).
 
-FRAGE: Historischen Tag verdeckt anspielen (bis Ende der 7. 15min-Kerze),
-Nutzer entscheidet Long/Short/Chop, Auflösung mit Archetyp + tatsächlichem
-Ausgang.
+QUESTION: play a historical day hidden (up to the end of the 7th 15min candle),
+the user decides long/short/chop, resolution with archetype + the actual
+outcome.
 
-Test-Wahrheit = 15min-Port der mechanischen 3-Klassen-Definition aus
+Test truth = 15min port of the mechanical 3-class definition from
 KasseRL/tages_atlas_build.py v2:
-  LONG  = CLV >= 0.62 UND (High nach 2nd-Abschluss > 2nd-High ODER
-          High nach 7th-Abschluss > 7th-High)
-  SHORT = CLV <= 0.38 UND (spiegelbildlich mit Lows)
-  CHOP  = sonst.
-Basisraten werden mitgeliefert (ehrlicher Benchmark: "immer Chop" ist die
-Vergleichslinie). Caveats: EINE mechanische Definition von "wie endete der
-Tag", kein Setup-R; 15min-Port statt Original-M5 (gleiche Schwellen).
+  LONG  = CLV >= 0.62 AND (high after the 2nd close > 2nd high OR
+          high after the 7th close > 7th high)
+  SHORT = CLV <= 0.38 AND (mirrored, with lows)
+  CHOP  = otherwise.
+Base rates are delivered along with it (honest benchmark: "always chop" is the
+comparison line). Caveats: ONE mechanical definition of "how the day ended",
+no setup R; 15min port instead of the original M5 (same thresholds).
 """
 
 import logging
@@ -21,9 +21,8 @@ import random
 
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from auth.supabase_jwt import require_pro_access, AuthUser
 from engine import setup_search as ss
 from engine.feature_extractor import MARKET_CFG, localize
 from schemas.responses import AnchorWindow, OHLCCandle, TrainingBaseRates, TrainingRoundResponse
@@ -32,15 +31,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["training"], prefix="/training")
 
-CUT = 7           # Ende der 7. 15min-Kerze
-MIN_BARS = 13     # wie Atlas: genug Resthorizont, sonst kein Test-Tag
+CUT = 7           # end of the 7th 15min candle
+MIN_BARS = 13     # like the day atlas: enough remaining horizon, else not a test day
 
-# Basisraten-Cache je Markt: (parquet_len, rates)
+# Base-rate cache per market: (parquet_len, rates)
 _BASE_RATES_CACHE: dict = {}
 
 
 def _classify(h: np.ndarray, l: np.ndarray, o: np.ndarray, c: np.ndarray) -> str | None:
-    """Test-Wahrheit eines Session-Tages aus 15min-Arrays. None = untestbar."""
+    """Test truth of a session day from 15min arrays. None = not testable."""
     nb = len(c)
     if nb < MIN_BARS:
         return None
@@ -61,8 +60,8 @@ def _classify(h: np.ndarray, l: np.ndarray, o: np.ndarray, c: np.ndarray) -> str
 
 
 def _onr_candles(market: str, date_iso: str, prev_date_iso: str | None) -> list[dict]:
-    """Overnight-Kerzen (ONR-Fenster: prev session_close -> heutige Eroeffnung)
-    aus dem 15min-Parquet, im Fenster der Feature-Definition (MARKET_CFG)."""
+    """Overnight candles (ONR window: prev session_close -> today's open)
+    from the 15min parquet, in the window of the feature definition (MARKET_CFG)."""
     cfg = MARKET_CFG.get(market)
     if cfg is None or prev_date_iso is None:
         return []
@@ -91,12 +90,12 @@ def _onr_candles(market: str, date_iso: str, prev_date_iso: str | None) -> list[
 
 
 def _base_rates(market: str, years: float = 0) -> TrainingBaseRates:
-    """Klassenverteilung im GEZOGENEN Zeitraum (Benchmark muss zum Stichproben-
-    raum passen), gecacht je (Parquet-Stand, Zeitraum)."""
+    """Class distribution in the DRAWN period (the benchmark has to match the
+    sampling space), cached per (parquet state, period)."""
     df = ss.read_parquet_cached(ss.PROCESSED_DIR / f"{market}_15min.parquet")
     sess = ss.MARKET_SESSION.get(market)
     if df is None or df.empty or sess is None:
-        raise HTTPException(status_code=404, detail=f"Keine Daten für {market}")
+        raise HTTPException(status_code=404, detail=f"No data for {market}")
 
     key = (len(df), years)
     cache_key = (market, years)
@@ -137,25 +136,24 @@ def _base_rates(market: str, years: float = 0) -> TrainingBaseRates:
 
 @router.get("/round", response_model=TrainingRoundResponse)
 async def training_round(
-    market: str = Query(..., description="Markt-ID, z. B. DAX"),
+    market: str = Query(..., description="Market ID, e.g. DAX"),
     years: float = Query(
         0,
         ge=0,
         le=30,
-        description="Nur Tage aus den letzten N Jahren ziehen (0 = ganzer Korpus). "
-        "Timons Punkt 19.07.: alte Kursniveaus trainieren das Auge nicht.",
+        description="Only draw days from the last N years (0 = whole corpus). "
+        "Timon's point 2026-07-19: old price levels do not train the eye.",
     ),
-    user: AuthUser = Depends(require_pro_access),
 ):
-    """Zufälliger testbarer Tag (uniform über den Zeitraum) + Test-Wahrheit."""
+    """Random testable day (uniform over the period) + test truth."""
     try:
         fdf = ss.load_daily_features(market)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail=f"Keine Daily-Features für {market}")
+        raise HTTPException(status_code=404, detail=f"No daily features for {market}")
 
     if years > 0 and len(fdf) > 0:
-        # Cut relativ zum JÜNGSTEN Datenpunkt, nicht zu "heute" — sonst wäre
-        # der Zeitraum bei veralteten Daten stillschweigend leer.
+        # Cut relative to the MOST RECENT data point, not to "today" — otherwise
+        # the period would be silently empty when the data is stale.
         cutoff = fdf.index.max() - pd.Timedelta(days=int(years * 365.25))
         fdf = fdf[fdf.index >= cutoff]
 
@@ -163,10 +161,10 @@ async def training_round(
     if len(dates) < 30:
         raise HTTPException(
             status_code=400,
-            detail=f"Zu wenig Handelstage im gewählten Zeitraum ({len(dates)})",
+            detail=f"Too few trading days in the selected period ({len(dates)})",
         )
 
-    # Bis zu 12 Versuche, einen testbaren Tag zu ziehen (kurze Sessions raus)
+    # Up to 12 attempts to draw a testable day (short sessions dropped)
     for _ in range(12):
         d = random.choice(dates)
         date_iso = d.strftime("%Y-%m-%d")
@@ -183,8 +181,8 @@ async def training_round(
 
         row = fdf.loc[d]
         arch = row.get("archetype")
-        # Tages-% aus den ANGEZEIGTEN Session-Kerzen — muss zum Chart und zur
-        # Test-Wahrheit passen (Feature-day_close endet frueher, 17:30 vs 22:00)
+        # Day % from the DISPLAYED session candles — has to match the chart and
+        # the test truth (feature day_close ends earlier, 17:30 vs 22:00)
         chg = float((c_[-1] - o[0]) / o[0] * 100) if o[0] != 0 else None
         gap = row.get("gap_direction")
         events = row.get("events_today")
@@ -217,4 +215,4 @@ async def training_round(
             base_rates=_base_rates(market, years),
         )
 
-    raise HTTPException(status_code=500, detail="Kein testbarer Tag gefunden (12 Versuche)")
+    raise HTTPException(status_code=500, detail="No testable day found (12 attempts)")

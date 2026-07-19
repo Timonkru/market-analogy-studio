@@ -1,6 +1,6 @@
 """
-Preprocessor - Normalisierung, Feature-Extraktion, Tages-Segmentierung
-Bereitet Daten für die Similarity Engine vor.
+Preprocessor - normalization, feature extraction, day segmentation
+Prepares data for the similarity engine.
 """
 
 import pandas as pd
@@ -11,25 +11,25 @@ from typing import Optional
 def split_into_days(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Split continuous OHLCV data into individual trading days.
 
-    Wochenend-Stummel (Futures/FX-Reopen Sonntagabend, ~8 Kerzen) werden
-    verworfen: Sie sind keine Handelstage, wurden aber vorher als solche
-    gezaehlt — dadurch war der "Folgetag" jedes Freitags-Zwillings eine
-    Sonntags-Mini-Session und die Ausgang-Statistik fuer Freitage wertlos
-    (Befund 2026-07-18: DAX 265 Sonntage, Median 8 Kerzen).
+    Weekend stubs (futures/FX reopen on Sunday evening, ~8 candles) are
+    discarded: they are not trading days, but were previously counted as
+    such — because of that the "next day" of every Friday analog was a
+    Sunday mini session and the outcome statistics for Fridays were worthless
+    (finding 2026-07-18: DAX 265 Sundays, median 8 candles).
     """
     df = df.copy()
     df["date"] = df.index.date
     days = {}
     for date, group in df.groupby("date"):
-        if date.weekday() >= 5:  # Sa/So: Reopen-Stummel, kein Handelstag
+        if date.weekday() >= 5:  # Sat/Sun: reopen stub, not a trading day
             continue
-        if len(group) >= 4:  # Mindestens 4 Candles pro Tag
+        if len(group) >= 4:  # at least 4 candles per day
             days[str(date)] = group.drop(columns=["date"])
     return days
 
 
 def normalize_zscore(prices: np.ndarray) -> np.ndarray:
-    """Z-Score Normalisierung - entfernt Magnitude, erhält Shape."""
+    """Z-score normalization - removes magnitude, preserves shape."""
     std = np.std(prices)
     if std == 0:
         return np.zeros_like(prices)
@@ -37,7 +37,7 @@ def normalize_zscore(prices: np.ndarray) -> np.ndarray:
 
 
 def normalize_minmax(prices: np.ndarray) -> np.ndarray:
-    """Min-Max Normalisierung auf [0, 1] - gut für Overlay-Visualisierung."""
+    """Min-max normalization to [0, 1] - good for overlay visualization."""
     pmin, pmax = np.min(prices), np.max(prices)
     if pmax == pmin:
         return np.zeros_like(prices)
@@ -46,20 +46,20 @@ def normalize_minmax(prices: np.ndarray) -> np.ndarray:
 
 def extract_day_features(day_df: pd.DataFrame, prev_day_df: Optional[pd.DataFrame] = None) -> dict:
     """
-    Extrahiere Features eines Handelstages für Similarity-Vergleich.
+    Extract features of a trading day for similarity comparison.
 
-    Returns dict mit:
-    - closes: Array der Close-Preise (für DTW)
-    - closes_normalized: Z-Score normalisiert
-    - open, close, high, low: Tageswerte
-    - range_pct: Tagesrange in Prozent
-    - gap_pct: Gap zum Vortag in Prozent
-    - close_position: Wo schloss der Tag relativ zur Range (0=Low, 1=High)
+    Returns dict with:
+    - closes: array of close prices (for DTW)
+    - closes_normalized: z-score normalized
+    - open, close, high, low: daily values
+    - range_pct: daily range in percent
+    - gap_pct: gap to the previous day in percent
+    - close_position: where the day closed relative to the range (0=low, 1=high)
     - direction: 1=bullish, -1=bearish
-    - volatility: Standardabweichung der Returns
-    - weekday: 0=Mo, 4=Fr
-    - first_hour_direction: Richtung der ersten Stunde
-    - volume_profile: Volumen pro Preis-Level
+    - volatility: standard deviation of the returns
+    - weekday: 0=Mon, 4=Fri
+    - first_hour_direction: direction of the first hour
+    - volume_profile: volume per price level
     """
     closes = day_df["close"].values
     opens = day_df["open"].values
@@ -102,7 +102,7 @@ def extract_day_features(day_df: pd.DataFrame, prev_day_df: Optional[pd.DataFram
     else:
         features["volatility"] = 0
 
-    # Gap zum Vortag
+    # Gap to the previous day
     if prev_day_df is not None and len(prev_day_df) > 0:
         prev_close = prev_day_df["close"].values[-1]
         features["gap_pct"] = (day_open - prev_close) / prev_close * 100 if prev_close > 0 else 0
@@ -115,7 +115,7 @@ def extract_day_features(day_df: pd.DataFrame, prev_day_df: Optional[pd.DataFram
         features["prev_range_pct"] = None
         features["prev_direction"] = None
 
-    # First hour behavior (erste ~4 Candles bei 15min)
+    # First hour behavior (first ~4 candles at 15min)
     first_hour_candles = min(4, len(closes))
     if first_hour_candles > 1:
         features["first_hour_direction"] = 1 if closes[first_hour_candles - 1] > opens[0] else -1

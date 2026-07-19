@@ -1,7 +1,7 @@
 # Market Analogy Engine - Configuration
 
 markets:
-  # ── Indizes ──────────────────────────────────────
+  # ── Indices ──────────────────────────────────────
   DAX:
     name: "DAX 40"
     timezone: "Europe/Berlin"

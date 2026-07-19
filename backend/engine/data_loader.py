@@ -1,5 +1,5 @@
 """
-Data Loader - Parquet-Cache, yfinance Live-Daten
+Data loader - parquet cache, yfinance live data
 Adapted for FastAPI: no CSV upload, configurable data directory.
 """
 
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 # yfinance symbol mapping (market name -> yfinance ticker)
 YFINANCE_SYMBOLS = {
-    # Indizes
+    # Indices
     "DAX": "^GDAXI",
     "FTSE": "^FTSE",
     "NQ": "NQ=F",
@@ -34,10 +34,10 @@ YFINANCE_SYMBOLS = {
 }
 
 # Configurable data directory (set from main.py or env)
-# Default = data/ im Repo-Root (api/engine/ -> api/ -> Repo). Konsolidierung
-# 2026-07-19: die API liest dieselben Daten wie die Desktop-App — EINE Quelle,
-# vom taeglichen update_data-Task gefuettert. CWD-unabhaengig aufgeloest, weil
-# load_dotenv() in main.py erst NACH den Router-Imports laeuft (Import-Zeit!).
+# Default = data/ in the repo root (api/engine/ -> api/ -> repo). Consolidation
+# 2026-07-19: the API reads the same data as the desktop app — ONE source,
+# fed by the daily update_data task. Resolved independently of the CWD, because
+# load_dotenv() in main.py only runs AFTER the router imports (import time!).
 DATA_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).resolve().parent.parent.parent / "data")))
 PROCESSED_DIR = DATA_DIR / "processed"
 

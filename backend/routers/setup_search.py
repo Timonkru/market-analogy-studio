@@ -12,9 +12,8 @@ import logging
 from pathlib import Path
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from auth.supabase_jwt import require_pro_access, AuthUser
 from engine import setup_search as ss
 from engine import feature_extractor as fe
 from engine import auto_refresh as ar
@@ -127,7 +126,6 @@ def _row_to_matching_day(date: pd.Timestamp, row: pd.Series, candles: list[dict]
 @router.get("/anchors", response_model=SetupSearchAnchorsResponse)
 async def get_anchors(
     market: str = Query(..., description="Market ID, e.g. DAX"),
-    user: AuthUser = Depends(require_pro_access),
 ):
     """Return available anchors + predicate options for a given market."""
     if market not in ss.MARKET_ANCHORS:
@@ -173,7 +171,6 @@ async def get_anchors(
 @router.post("/filter", response_model=SetupSearchResponse)
 async def filter_setups(
     req: SetupSearchRequest,
-    user: AuthUser = Depends(require_pro_access),
 ):
     """Apply chips + global filters, return matching days + outcome projection."""
     if req.market not in ss.MARKET_ANCHORS:
@@ -187,7 +184,7 @@ async def filter_setups(
     chips = [c.model_dump() for c in req.chips]
     filtered = ss.apply_chips(df, chips)
 
-    # Archetyp-Filter (Atlas-Kohorte → Setup-Suche-Querverbindung)
+    # Archetype filter (atlas cohort → setup search cross-link)
     if req.archetypes and "archetype" in filtered.columns:
         filtered = filtered[filtered["archetype"].isin(req.archetypes)]
 
@@ -247,7 +244,7 @@ async def filter_setups(
             filtered, df, yesterday_idx, top_n=req.top_matches
         )
 
-    # Cap output for payload size (mit Offset fuer Nachladen)
+    # Cap output for payload size (with offset for loading more)
     capped = filtered.iloc[req.offset : req.offset + req.max_results]
 
     # Convert to MatchingDay (with candle data + anchor windows + counts + labels)
@@ -341,30 +338,29 @@ async def filter_setups(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# GET /setup-search/day-context — ein Tag mit Vorher/Nachher fuer Detail-Charts
+# GET /setup-search/day-context — one day with before/after for detail charts
 # ─────────────────────────────────────────────────────────────────────────────
 @router.get("/day-context", response_model=DayContextResponse)
 async def day_context(
-    market: str = Query(..., description="Markt-ID"),
-    date: str = Query(..., description="Handelstag YYYY-MM-DD"),
-    timeframe: str = Query("15min", description="'15min' oder '5min'"),
-    user: AuthUser = Depends(require_pro_access),
+    market: str = Query(..., description="Market ID"),
+    date: str = Query(..., description="Trading day YYYY-MM-DD"),
+    timeframe: str = Query("15min", description="'15min' or '5min'"),
 ):
-    """Session-Kerzen eines Tages inkl. Vortag- und Folgetag-Session —
-    fuer die Slideshow-Detailansicht (Timon 19.07.: 'vorher nachher wie
-    in einem normalen Chart') mit 15min/5min-Umschaltung."""
+    """Session candles of one day incl. previous-day and next-day session —
+    for the slideshow detail view (Timon 2026-07-19: 'before and after like
+    in a normal chart') with 15min/5min switching."""
     if timeframe not in ("15min", "5min"):
-        raise HTTPException(status_code=422, detail="timeframe muss 15min oder 5min sein")
+        raise HTTPException(status_code=422, detail="timeframe must be 15min or 5min")
     try:
         df = ss.load_daily_features(market)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail=f"Keine Daily-Features für {market}")
+        raise HTTPException(status_code=404, detail=f"No daily features for {market}")
 
     idx = df.sort_index().index
     ts = pd.Timestamp(date)
     pos_arr = idx.get_indexer([ts])
     if pos_arr[0] == -1:
-        raise HTTPException(status_code=404, detail=f"{date} nicht im Korpus von {market}")
+        raise HTTPException(status_code=404, detail=f"{date} not in the corpus of {market}")
     pos = int(pos_arr[0])
 
     prev_date = idx[pos - 1].strftime("%Y-%m-%d") if pos > 0 else None
@@ -404,8 +400,7 @@ async def day_context(
 @router.get("/today-features", response_model=TodayFeaturesResponse)
 async def today_features_endpoint(
     market: str = Query(..., description="Market ID, e.g. DAX"),
-    timeframe: str = Query("15min", description="'15min' oder '5min' (Chart-Ansicht)"),
-    user: AuthUser = Depends(require_pro_access),
+    timeframe: str = Query("15min", description="'15min' or '5min' (chart view)"),
 ):
     """Return today's anchor candle properties + suggested auto-chips + yesterday summary."""
     if market not in ss.MARKET_ANCHORS:
