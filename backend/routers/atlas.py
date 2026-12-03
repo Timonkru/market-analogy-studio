@@ -22,12 +22,19 @@ router = APIRouter(tags=["atlas"], prefix="/atlas")
 
 
 @router.get("/gallery", response_model=AtlasResponse)
-async def gallery(
+def gallery(
     market: str = Query(..., description="Market ID, e.g. DAX"),
     archetype: str = Query(..., description="TREND_UP | TREND_DOWN | V_REV_UP | V_REV_DOWN | WHIPSAW | CHOP | NORMAL"),
     limit: int = Query(24, ge=1, le=100),
     offset: int = Query(0, ge=0),
     timeframe: str = Query("15min", description="'15min' or '5min'"),
+    years: float = Query(
+        0,
+        ge=0,
+        le=30,
+        description="Only days from the last N years (0 = whole corpus) — same "
+        "selector as Today/Training (Timon 2026-07-23).",
+    ),
 ):
     if archetype not in CATS:
         raise HTTPException(status_code=422, detail=f"Unknown archetype: {archetype}")
@@ -35,6 +42,14 @@ async def gallery(
         df = ss.load_daily_features(market)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"No daily features for {market}")
+
+    # Cutoff relative to the NEWEST data point, not the server clock — with
+    # stale data the window would otherwise silently come out empty (same
+    # reasoning as training/today). Applied BEFORE counts, so the base rates
+    # shown belong to the same window as the gallery.
+    if years > 0 and len(df) > 0:
+        cutoff = df.index.max() - pd.Timedelta(days=years * 365.25)
+        df = df[df.index >= cutoff]
     if "archetype" not in df.columns:
         raise HTTPException(
             status_code=409,

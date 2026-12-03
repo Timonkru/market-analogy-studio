@@ -40,13 +40,25 @@ export default function App() {
   const [atlasArchetype, setAtlasArchetype] = useState<string>('TREND_UP')
   const [searchPreset, setSearchPreset] = useState<string[] | null>(null)
 
+  // Keep-alive (Timon 22.07.): switching views used to render the target view
+  // and drop the others, so React unmounted them and every piece of local
+  // state went with it — ticked predicates and search results in Setup Search
+  // were gone after a detour via Atlas. A view is now mounted on first visit
+  // and then STAYS mounted, merely hidden. Mounting lazily matters: mounting
+  // all four upfront would fire all their initial fetches at startup.
+  const [mounted, setMounted] = useState<View[]>(['heute'])
+  const showView = (next: View) => {
+    setMounted((prev) => (prev.includes(next) ? prev : [...prev, next]))
+    setView(next)
+  }
+
   const openAtlas = (archetype: string) => {
     setAtlasArchetype(archetype)
-    setView('atlas')
+    showView('atlas')
   }
   const openSearchWithArchetype = (archetype: string) => {
     setSearchPreset([archetype])
-    setView('suche')
+    showView('suche')
   }
 
   useEffect(() => {
@@ -88,7 +100,7 @@ export default function App() {
           <button
             key={n.id}
             className={view === n.id ? 'active' : ''}
-            onClick={() => setView(n.id)}
+            onClick={() => showView(n.id)}
           >
             {n.label}
           </button>
@@ -114,37 +126,54 @@ export default function App() {
           </div>
         ) : !markets ? (
           <div className="notice loading">Loading market data …</div>
-        ) : view === 'heute' ? (
-          <HeuteView
-            markets={markets}
-            selected={selected}
-            onSelect={setSelected}
-            onOpenAtlas={openAtlas}
-            onOpenTraining={() => setView('training')}
-          />
-        ) : view === 'suche' ? (
-          <SucheView
-            markets={markets.map((m) => m.id)}
-            selected={selected}
-            onSelect={setSelected}
-            presetArchetypes={searchPreset}
-            clearPreset={() => setSearchPreset(null)}
-          />
-        ) : view === 'atlas' ? (
-          <AtlasView
-            markets={markets.map((m) => m.id)}
-            selected={selected}
-            onSelect={setSelected}
-            archetype={atlasArchetype}
-            onArchetype={setAtlasArchetype}
-            onRefine={openSearchWithArchetype}
-          />
         ) : (
-          <TrainingView
-            markets={markets.map((m) => m.id)}
-            selected={selected}
-            onSelect={setSelected}
-          />
+          <>
+            {/* display:contents keeps the views' own boxes out of the layout,
+                so hiding one changes nothing about how the others render. */}
+            {mounted.includes('heute') && (
+              <div style={{ display: view === 'heute' ? 'contents' : 'none' }}>
+                <HeuteView
+                  markets={markets}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onOpenAtlas={openAtlas}
+                  onOpenTraining={() => showView('training')}
+                />
+              </div>
+            )}
+            {mounted.includes('suche') && (
+              <div style={{ display: view === 'suche' ? 'contents' : 'none' }}>
+                <SucheView
+                  markets={markets.map((m) => m.id)}
+                  selected={selected}
+                  onSelect={setSelected}
+                  presetArchetypes={searchPreset}
+                  clearPreset={() => setSearchPreset(null)}
+                />
+              </div>
+            )}
+            {mounted.includes('atlas') && (
+              <div style={{ display: view === 'atlas' ? 'contents' : 'none' }}>
+                <AtlasView
+                  markets={markets.map((m) => m.id)}
+                  selected={selected}
+                  onSelect={setSelected}
+                  archetype={atlasArchetype}
+                  onArchetype={setAtlasArchetype}
+                  onRefine={openSearchWithArchetype}
+                />
+              </div>
+            )}
+            {mounted.includes('training') && (
+              <div style={{ display: view === 'training' ? 'contents' : 'none' }}>
+                <TrainingView
+                  markets={markets.map((m) => m.id)}
+                  selected={selected}
+                  onSelect={setSelected}
+                />
+              </div>
+            )}
+          </>
         )}
       </main>
 

@@ -135,7 +135,7 @@ def _base_rates(market: str, years: float = 0) -> TrainingBaseRates:
 
 
 @router.get("/round", response_model=TrainingRoundResponse)
-async def training_round(
+def training_round(
     market: str = Query(..., description="Market ID, e.g. DAX"),
     years: float = Query(
         0,

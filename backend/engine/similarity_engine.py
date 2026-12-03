@@ -4,6 +4,7 @@ Finds historically similar trading days based on several dimensions.
 """
 
 import numpy as np
+import pandas as pd
 from typing import Optional
 from dtaidistance import dtw
 from scipy.spatial.distance import euclidean
@@ -157,28 +158,180 @@ def _normalize_minmax_local(arr: np.ndarray) -> np.ndarray:
     return (arr - mn) / (mx - mn)
 
 
+def session_start_index(day: dict, session: Optional[dict]) -> int:
+    """Index of the first candle at/after the market's session open.
+
+    Days are split by UTC calendar day, but their first candle is NOT at a
+    fixed time: DAX days usually start 02:00 Berlin (overnight included), some
+    start 08:00, and a day whose overnight block is missing starts 09:00.
+    Comparing "the first n candles" positionally therefore compared today's
+    cash session against another day's overnight hours (measured 2026-07-22:
+    only 5 of 3495 DAX days shared today's 09:00 start, 75% started 01:00/02:00).
+    Anchoring both sides on the session open removes that skew (Timon 22.07.).
+
+    Returns len(timestamps) when the session open is not present in the day.
+    """
+    ts = day.get("timestamps")
+    if session is None or ts is None or len(ts) == 0:
+        return 0
+    h, m = session["start"]
+    try:
+        start_dt = pd.Timestamp(f"{day['date']} {h:02d}:{m:02d}", tz=session["tz"])
+    except Exception:
+        return 0
+    for i, t in enumerate(ts):
+        tt = t if getattr(t, "tzinfo", None) else pd.Timestamp(t).tz_localize("UTC")
+        if tt >= start_dt:
+            return i
+    return len(ts)
+
+
+def session_end_index(day: dict, session: Optional[dict]) -> int:
+    """Index AFTER the last candle at/before the session end (exclusive bound)."""
+    ts = day.get("timestamps")
+    if session is None or ts is None or len(ts) == 0:
+        return len(ts) if ts is not None else 0
+    h, m = session["end"]
+    try:
+        end_dt = pd.Timestamp(f"{day['date']} {h:02d}:{m:02d}", tz=session["tz"])
+    except Exception:
+        return len(ts)
+    for i in range(len(ts) - 1, -1, -1):
+        t = ts[i]
+        tt = t if getattr(t, "tzinfo", None) else pd.Timestamp(t).tz_localize("UTC")
+        if tt <= end_dt:
+            return i + 1
+    return 0
+
+
+def session_context(
+    day: dict, prev_day: Optional[dict], session: Optional[dict]
+) -> tuple[Optional[float], Optional[float]]:
+    """(gap_pct, onr_pct) measured at the SESSION boundary.
+
+    Timon 2026-07-22: gap behaviour and the overnight range must enter the
+    Today comparison. Both are deliberately NOT read from `gap_pct` of the day
+    features: that one is open-of-day-array vs close-of-previous-day-array, and
+    those array bounds move around (02:00 / 08:00 / 09:00). Measured at the
+    session boundary the numbers mean the same thing on every day.
+
+    Returns None for a component whose input is missing — a day without an
+    overnight block has no overnight range, and inventing one would be worse
+    than admitting it. Callers treat None as "unknown", not as zero.
+    """
+    if session is None:
+        return (None, None)
+    opens, highs, lows = day.get("opens"), day.get("highs"), day.get("lows")
+    if opens is None or len(opens) == 0:
+        return (None, None)
+
+    off = session_start_index(day, session)
+    if off >= len(opens):
+        return (None, None)
+    sess_open = float(opens[off])
+    if sess_open == 0:
+        return (None, None)
+
+    # Gap: session open against the previous day's session close.
+    gap = None
+    if prev_day is not None:
+        p_closes = prev_day.get("closes")
+        if p_closes is not None and len(p_closes) > 0:
+            p_end = session_end_index(prev_day, session)
+            if p_end > 0:
+                prev_close = float(p_closes[p_end - 1])
+                if prev_close != 0:
+                    gap = (sess_open - prev_close) / prev_close * 100
+
+    # Overnight range: everything printed before the session open.
+    onr = None
+    if off > 0 and highs is not None and lows is not None:
+        hi = float(np.max(highs[:off]))
+        lo = float(np.min(lows[:off]))
+        onr = (hi - lo) / sess_open * 100
+
+    return (gap, onr)
+
+
+def _scalar_dist(a: Optional[float], b: Optional[float], scale: float) -> float:
+    """Distance in [0,1] for one scalar feature. 0.5 = unknown on either side,
+    the same neutral convention `_prev_context_dist` uses."""
+    if a is None or b is None:
+        return 0.5
+    return min(abs(a - b) / scale, 1.0)
+
+
+# Below this body/range ratio a candle has no meaningful direction — the sign
+# then flips between data feeds and must not become a hard criterion.
+DOJI_BODY_RATIO = 0.10
+
+
+def anchor_distance(a: Optional[dict], b: Optional[dict]) -> Optional[float]:
+    """Distance of two 15min anchor candles in [0,1] — EU against EU, US against US.
+
+    Timon 2026-07-22, premise #1: "the two 15min candles for US/US and EU/EU
+    must match, that comes first". Compared along the same properties his
+    Setup-Search predicates use: direction, body ratio, close position, range.
+    Returns None when either side has no such candle.
+    """
+    if not a or not b:
+        return None
+    d_dir = 0.0 if a.get("bullish") == b.get("bullish") else 1.0
+    d_body = min(abs((a.get("body_ratio") or 0) - (b.get("body_ratio") or 0)), 1.0)
+    d_clv = min(abs((a.get("close_pos") or 0.5) - (b.get("close_pos") or 0.5)), 1.0)
+    # Range as % of price, so big and small index levels stay comparable.
+    d_rng = min(abs((a.get("range_pct") or 0) - (b.get("range_pct") or 0)) / 0.5, 1.0)
+    return 0.35 * d_dir + 0.25 * d_body + 0.25 * d_clv + 0.15 * d_rng
+
+
+def onr_relation_distance(a: Optional[dict], b: Optional[dict]) -> Optional[float]:
+    """Distance of the RELATION to the overnight range — not its width.
+
+    Timon 2026-07-22: what matters is the relationship to the ONR (close above
+    / below / inside it), which is exactly the above/below/inside predicate
+    trio of Setup Search. The position inside the range refines it.
+    Returns None when either day has no overnight range.
+    """
+    if not a or not b:
+        return None
+    ra, rb = a.get("onr_rel"), b.get("onr_rel")
+    if ra is None or rb is None:
+        return None
+    d_cat = 0.0 if ra == rb else 1.0
+    pa, pb = a.get("onr_pos"), b.get("onr_pos")
+    if pa is None or pb is None:
+        return d_cat
+    # Same side counts more than the exact position within/outside the range.
+    return 0.7 * d_cat + 0.3 * min(abs(pa - pb), 1.0)
+
+
 def today_start_distance(
     today_features: dict,
     next_day_features: dict,
     max_candles: int | None = None,
+    off_today: int = 0,
+    off_other: int = 0,
 ) -> tuple[float, int]:
     """
     Compare opening candles of today with opening candles of a next day.
     Uses RMSE on min-max normalized closes (equal length, no DTW needed).
     Returns (distance, n_candles_compared).
+
+    off_today / off_other shift both series to a common anchor (the session
+    open) so equal indices mean equal wall-clock time.
     """
     today_closes = today_features["closes"]
     ft_closes = next_day_features["closes"]
 
-    n = min(len(today_closes), len(ft_closes))
+    n = min(len(today_closes) - off_today, len(ft_closes) - off_other)
     if max_candles is not None:
         n = min(n, max_candles)
 
     if n < 2:
         return (float("inf"), 0)
 
-    today_slice = today_closes[:n].astype(np.float64)
-    ft_slice = ft_closes[:n].astype(np.float64)
+    today_slice = today_closes[off_today:off_today + n].astype(np.float64)
+    ft_slice = ft_closes[off_other:off_other + n].astype(np.float64)
 
     today_norm = _normalize_minmax_local(today_slice)
     ft_norm = _normalize_minmax_local(ft_slice)
@@ -393,9 +546,21 @@ def find_today_analogs(
     prev_day: Optional[dict],
     all_days: list[dict],
     top_n: int = 10,
-    w_pattern: float = 0.70,
-    w_prev: float = 0.25,
-    w_events: float = 0.05,
+    # Weights follow Timon's priority (2026-07-22): the two 15min anchor
+    # candles are premise #1, then gap, then the relation to the overnight
+    # range. The whole-day shape stays as context, it is not on his list.
+    # Components whose input today is missing are dropped and the remaining
+    # weights renormalised — a component that scores 0.5 for every candidate
+    # only flattens the scale without ordering anything.
+    w_anchor_eu: float = 0.22,
+    w_anchor_us: float = 0.22,
+    w_gap: float = 0.16,
+    w_onr: float = 0.12,
+    w_pattern: float = 0.22,
+    w_prev: float = 0.03,
+    w_events: float = 0.03,
+    session: Optional[dict] = None,
+    ctx_by_date: Optional[dict] = None,
 ) -> list[dict]:
     """
     Timon's Today logic (correction 2026-07-19): TODAY is the reference.
@@ -413,9 +578,56 @@ def find_today_analogs(
     Returned per match: candidate, cand_prev, pattern_dist, prev_dist,
     event_dist, total_score, overlap_pct, n_candles_compared.
     """
-    n_today = len(today.get("closes", []))
+    # Both sides are measured from the session open, so index k means the same
+    # wall-clock time on today and on the candidate (see session_start_index).
+    off_today = session_start_index(today, session)
+    n_today = len(today.get("closes", [])) - off_today
     if n_today < 2:
         return []
+
+    # Gap of today, measured at the session boundary (Timon 22.07.: "gap
+    # behaviour MUST flow in, and the overnight range too").
+    gap_today, onr_today = session_context(today, prev_day, session)
+
+    ctx_by_date = ctx_by_date or {}
+    ctx_today = ctx_by_date.get(today["date"], {})
+    eu_today = ctx_today.get("eu")
+    us_today = ctx_today.get("us")
+
+    # HARD FILTER on the anchor-candle pattern (Timon 2026-07-22): a candidate
+    # must reproduce today's direction on every anchor candle — EU 1st/2nd/7th
+    # and US 1st/2nd/7th. This is a precondition, not a weight: a day whose
+    # opening candles ran the other way is not an analog, however well the rest
+    # of its curve fits.
+    #
+    # Exception for near-dojis: a body of a few points on a wide candle is not
+    # a direction, it is feed noise (today's EU 1st: 2.2 pts body on a 41.5 pt
+    # range = 0.05). Enforcing that would filter on a coin flip, so anchors
+    # below DOJI_BODY_RATIO are not part of the precondition. Which ones are
+    # enforced is reported to the caller.
+    required: dict[str, bool] = {}
+    skipped_doji: list[str] = []
+    for key, a in (ctx_today.get("anchors") or {}).items():
+        if not a or a.get("bullish") is None:
+            continue
+        if (a.get("body_ratio") or 0) < DOJI_BODY_RATIO:
+            skipped_doji.append(key)
+            continue
+        required[key] = bool(a["bullish"])
+
+    # Only components today can actually supply take part; their weights are
+    # renormalised so the score stays on a 0..1 scale.
+    active = {
+        "anchor_eu": w_anchor_eu if eu_today else 0.0,
+        "anchor_us": w_anchor_us if us_today else 0.0,
+        "gap": w_gap if gap_today is not None else 0.0,
+        "onr": w_onr if ctx_today.get("onr_rel") is not None else 0.0,
+        "pattern": w_pattern,
+        "prev": w_prev,
+        "events": w_events,
+    }
+    w_sum = sum(active.values()) or 1.0
+    active = {k: v / w_sum for k, v in active.items()}
 
     def _prev_context_dist(a: Optional[dict], b: Optional[dict]) -> float:
         """Feature distance of two previous days in [0, 1]; 0.5 if unknown."""
@@ -439,12 +651,27 @@ def find_today_analogs(
     for i, day in enumerate(all_days):
         if day["date"] == today["date"]:
             continue
-        # The candidate needs at least as many candles as have been printed today,
-        # otherwise "overlap" is not defined (and no remainder can be read off).
-        if len(day.get("closes", [])) < n_today:
+        if required:
+            cand_anchors = (ctx_by_date.get(day["date"]) or {}).get("anchors") or {}
+            ok = True
+            for key, want in required.items():
+                a = cand_anchors.get(key)
+                if not a or a.get("bullish") is None or bool(a["bullish"]) != want:
+                    ok = False
+                    break
+            if not ok:
+                continue
+
+        off_cand = session_start_index(day, session)
+        # The candidate needs at least as many session candles as have been
+        # printed today, otherwise "overlap" is not defined (and no remainder
+        # can be read off).
+        if len(day.get("closes", [])) - off_cand < n_today:
             continue
 
-        d_pat, n_cmp = today_start_distance(today, day, max_candles=n_today)
+        d_pat, n_cmp = today_start_distance(
+            today, day, max_candles=n_today, off_today=off_today, off_other=off_cand
+        )
         if not np.isfinite(d_pat):
             continue
 
@@ -452,19 +679,56 @@ def find_today_analogs(
         d_prev = _prev_context_dist(prev_day, cand_prev)
         d_ev = _event_dist(today, day)
 
-        total = w_pattern * d_pat + w_prev * d_prev + w_events * d_ev
+        gap_c, onr_c = session_context(day, cand_prev, session)
+        # Scale: 1.0 pp gap difference = maximum distance.
+        d_gap = _scalar_dist(gap_today, gap_c, 1.0)
+
+        ctx_c = ctx_by_date.get(day["date"], {})
+        # None (candidate lacks the candle) -> 0.5, the neutral convention.
+        d_eu = anchor_distance(eu_today, ctx_c.get("eu"))
+        d_us = anchor_distance(us_today, ctx_c.get("us"))
+        d_onr = onr_relation_distance(ctx_today, ctx_c)
+
+        total = (
+            active["anchor_eu"] * (0.5 if d_eu is None else d_eu)
+            + active["anchor_us"] * (0.5 if d_us is None else d_us)
+            + active["gap"] * d_gap
+            + active["onr"] * (0.5 if d_onr is None else d_onr)
+            + active["pattern"] * d_pat
+            + active["prev"] * d_prev
+            + active["events"] * d_ev
+        )
         results.append({
             "candidate": day,
             "cand_prev": cand_prev,
             "pattern_dist": float(d_pat),
             "prev_dist": float(d_prev),
+            "gap_dist": float(d_gap),
+            "onr_dist": None if d_onr is None else float(d_onr),
+            "anchor_eu_dist": None if d_eu is None else float(d_eu),
+            "anchor_us_dist": None if d_us is None else float(d_us),
+            "gap_pct": gap_c,
+            "onr_pct": onr_c,
+            "onr_rel": ctx_c.get("onr_rel"),
             "event_dist": float(d_ev),
             "total_score": float(total),
+            "active_weights": active,
+            "anchor_required": required,
+            "anchor_skipped_doji": skipped_doji,
             "overlap_pct": round(max(0.0, 1.0 - d_pat) * 100, 1),
             "n_candles_compared": int(n_cmp),
+            # Absolute index into the candidate's OWN candle array where the
+            # overlap ends — the marker position. Not the same as n_cmp once
+            # the candidate carries overnight candles before its session open.
+            "split_index": int(off_cand + n_cmp),
+            "session_offset": int(off_cand),
         })
 
     results.sort(key=lambda x: x["total_score"])
+    # How many days survived the anchor precondition — the cohort the analogs
+    # were picked from. Belongs next to the result, like any other n.
+    for r in results:
+        r["cohort_days"] = len(results)
     return results[:top_n]
 
 

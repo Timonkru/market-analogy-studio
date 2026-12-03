@@ -119,7 +119,7 @@ def _analyze_single_market(
 
 
 @router.post("/overview", response_model=OverviewResponse)
-async def get_overview(
+def get_overview(
     req: OverviewRequest,
     request: Request,
 ):

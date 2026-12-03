@@ -39,6 +39,23 @@ MIN_REFRESH_INTERVAL_SEC = 60    # rate-limit: never refresh more than once per 
 # In-memory state: market -> unix timestamp of last refresh attempt (success or fail)
 _last_refresh_ts: dict[str, float] = {}
 
+# Markets whose daily features no longer match the parquet. Consumed (and
+# cleared) by routers.setup_search._ensure_features_built, which owns the
+# rebuild and the lock around it.
+_stale_features: set[str] = set()
+
+
+def mark_features_stale(market: str) -> None:
+    _stale_features.add(market)
+
+
+def features_are_stale(market: str) -> bool:
+    return market in _stale_features
+
+
+def clear_features_stale(market: str) -> None:
+    _stale_features.discard(market)
+
 
 def _data_age_minutes(market: str, timeframe: str = "15min") -> float | None:
     """Return age of the latest bar in the local parquet (in minutes), or None."""
@@ -113,14 +130,13 @@ def refresh_market_if_stale(market: str) -> bool:
         except Exception as e:
             logger.warning(f"[{market}@{tf}] refresh failed: {e}")
 
-    # Invalidate features cache if we added new bars
+    # Mark features stale if we added new bars. We deliberately do NOT delete
+    # the parquet: the rebuild takes ~40s, and during that window every reader
+    # (atlas, training, archetype badges) found no file at all — a hard failure
+    # for a cache miss. The stale file stays readable and is swapped out
+    # atomically once the rebuild finishes.
     if total_new > 0:
-        feat_path = FEATURES_DIR / f"{market}_daily.parquet"
-        if feat_path.exists():
-            try:
-                feat_path.unlink()
-                logger.info(f"[{market}] invalidated features cache (will rebuild)")
-            except Exception as e:
-                logger.warning(f"[{market}] could not invalidate features: {e}")
+        mark_features_stale(market)
+        logger.info(f"[{market}] marked features stale (rebuild on next access)")
 
     return True

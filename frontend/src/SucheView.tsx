@@ -12,6 +12,7 @@ import type {
   AnchorsResponse,
   ChipFilter,
   MatchingDay,
+  SetupSearchProjection,
   SetupSearchResponse,
 } from './api'
 import { getAnchors, postFilter } from './api'
@@ -20,6 +21,7 @@ import {
   ARCHETYPES,
   ARCH_LABELS,
   ArchBadge,
+  LoadingPane,
   SlideshowPanel,
   fmtDate,
   fmtNum,
@@ -49,6 +51,17 @@ const PROX_LABELS: Record<string, string> = {
 }
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
 
+// Same period selector as today/training (Timon 2026-07-22). Restricting the
+// corpus also moves the base rate — n_total follows the window, so "X of Y"
+// stays a statement about the period actually searched.
+const PERIODS: { label: string; years: number }[] = [
+  { label: '1 Y', years: 1 },
+  { label: '2 Y', years: 2 },
+  { label: '3 Y', years: 3 },
+  { label: '5 Y', years: 5 },
+  { label: 'all', years: 0 },
+]
+
 export default function SucheView({
   markets,
   selected,
@@ -73,6 +86,18 @@ export default function SucheView({
   const [archetypes, setArchetypes] = useState<string[]>(presetArchetypes ?? [])
   const [events, setEvents] = useState<string[]>([])
   const [proximity, setProximity] = useState('Any')
+  const [years, setYears] = useState(0)
+
+  // Second market panel (Timon 23.07.): own day-local conditions (chips,
+  // gap, archetype). Period, weekdays and events apply to BOTH markets —
+  // they are calendar filters, not market properties.
+  const [secondOn, setSecondOn] = useState(false)
+  const [market2, setMarket2] = useState('')
+  const [anchors2, setAnchors2] = useState<AnchorsResponse | null>(null)
+  const [chips2, setChips2] = useState<ChipFilter[]>([])
+  const [activeAnchor2, setActiveAnchor2] = useState('day')
+  const [gap2, setGap2] = useState('Any')
+  const [archetypes2, setArchetypes2] = useState<string[]>([])
 
   const [result, setResult] = useState<SetupSearchResponse | null>(null)
   const [days, setDays] = useState<MatchingDay[]>([])
@@ -80,6 +105,23 @@ export default function SucheView({
   const [loadingMore, setLoadingMore] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [selIdx, setSelIdx] = useState<number | null>(null)
+  // Detail slideshow for secondary/pair days — carries its own market+days,
+  // independent of the primary slideshow above the MATCHES grid.
+  const [slide2, setSlide2] = useState<{
+    market: string
+    days: MatchingDay[]
+    idx: number
+  } | null>(null)
+
+  useEffect(() => {
+    if (!secondOn || !market2) return
+    setAnchors2(null)
+    setChips2([])
+    setActiveAnchor2('day')
+    getAnchors(market2)
+      .then(setAnchors2)
+      .catch(() => setAnchors2(null))
+  }, [secondOn, market2])
 
   useEffect(() => {
     if (presetArchetypes) {
@@ -104,14 +146,15 @@ export default function SucheView({
       .catch((e) => setAnchorsError(String(e.message ?? e)))
   }, [selected])
 
-  const predsForAnchor = (anchorKey: string) =>
-    anchorKey === 'day' ? (anchors?.day_predicates ?? []) : (anchors?.anchor_predicates ?? [])
+  // Helpers take the anchor set as a parameter so both panels share them.
+  const predsForAnchor = (anchorKey: string, a: AnchorsResponse | null = anchors) =>
+    anchorKey === 'day' ? (a?.day_predicates ?? []) : (a?.anchor_predicates ?? [])
 
-  const anchorLabel = (key: string) =>
-    key === 'day' ? 'Day' : (anchors?.anchors.find((a) => a.key === key)?.label ?? key)
+  const anchorLabel = (key: string, a: AnchorsResponse | null = anchors) =>
+    key === 'day' ? 'Day' : (a?.anchors.find((x) => x.key === key)?.label ?? key)
 
-  const predLabel = (chip: ChipFilter) => {
-    const pool = [...(anchors?.day_predicates ?? []), ...(anchors?.anchor_predicates ?? [])]
+  const predLabel = (chip: ChipFilter, a: AnchorsResponse | null = anchors) => {
+    const pool = [...(a?.day_predicates ?? []), ...(a?.anchor_predicates ?? [])]
     return pool.find((p) => p.id === chip.pred)?.label ?? chip.pred
   }
 
@@ -126,6 +169,17 @@ export default function SucheView({
     }
   }
 
+  const hasChip2 = (anchor: string, pred: string) =>
+    chips2.some((c) => c.anchor === anchor && c.pred === pred)
+
+  const toggleChip2 = (anchor: string, pred: string) => {
+    if (hasChip2(anchor, pred)) {
+      setChips2(chips2.filter((c) => !(c.anchor === anchor && c.pred === pred)))
+    } else {
+      setChips2([...chips2, { anchor, pred }])
+    }
+  }
+
   const query = (offset: number) => ({
     market: selected,
     chips,
@@ -134,14 +188,20 @@ export default function SucheView({
     archetypes,
     events,
     event_proximity: proximity,
+    years,
     max_results: PAGE,
     offset,
+    second:
+      secondOn && market2 && market2 !== selected
+        ? { market: market2, chips: chips2, gap: gap2, archetypes: archetypes2 }
+        : null,
   })
 
   const runSearch = () => {
     setSearching(true)
     setSearchError(null)
     setSelIdx(null)
+    setSlide2(null)
     postFilter(query(0))
       .then((r) => {
         setResult(r)
@@ -196,6 +256,12 @@ export default function SucheView({
       </div>
 
       {anchorsError && <div className="notice">Filters could not be loaded: {anchorsError}</div>}
+
+      <LoadingPane
+        market={selected}
+        active={!anchors && !anchorsError}
+        label="Loading filters"
+      />
 
       {anchors && (
         <section className="stage wide">
@@ -264,6 +330,30 @@ export default function SucheView({
                   </option>
                 ))}
               </select>
+              {/* The threshold IS the filter — hiding it would make every
+                  gap cohort untestable. Values come from the backend, the
+                  same constants the filter itself applies. */}
+              {anchors && (
+                <div className="hint-line" style={{ marginTop: 4 }}>
+                  Gap = session open vs previous session close.
+                  Up/Down: &gt; {anchors.gap_threshold_pct.toFixed(2)} % ·
+                  Big: &gt; {anchors.big_gap_threshold_pct.toFixed(2)} % ·
+                  No Gap: within ±{anchors.gap_threshold_pct.toFixed(2)} %
+                </div>
+              )}
+              <div className="block-label">Period</div>
+              <div className="chips">
+                {PERIODS.map((p) => (
+                  <button
+                    key={p.years}
+                    className={`chip toggle ${years === p.years ? 'accent' : ''}`}
+                    onClick={() => setYears(p.years)}
+                    title="Restricts the corpus — the base rate follows it"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
               <div className="block-label">Weekdays</div>
               <div className="chips">
                 {WD.map((w, i) => (
@@ -314,14 +404,150 @@ export default function SucheView({
             </div>
           </div>
 
+          {secondOn && (
+            <div
+              className="filter-grid"
+              style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line, #2a3138)' }}
+            >
+              <div className="filter-block span2">
+                <div className="block-label">
+                  Second market — conditions of its own
+                  <button
+                    className="btn ghost small"
+                    style={{ marginLeft: 10 }}
+                    onClick={() => {
+                      setSecondOn(false)
+                      setChips2([])
+                    }}
+                  >
+                    × remove
+                  </button>
+                </div>
+                <div className="chips" style={{ marginBottom: 8 }}>
+                  {markets
+                    .filter((id) => id !== selected)
+                    .map((id) => (
+                      <button
+                        key={id}
+                        className={`chip toggle ${market2 === id ? 'accent' : ''}`}
+                        onClick={() => setMarket2(id)}
+                      >
+                        {id}
+                      </button>
+                    ))}
+                </div>
+                {market2 && !anchors2 && <div className="placeholder">Loading anchors …</div>}
+                {anchors2 && (
+                  <>
+                    <div className="chips">
+                      <button
+                        className={`chip toggle ${activeAnchor2 === 'day' ? 'accent' : ''}`}
+                        onClick={() => setActiveAnchor2('day')}
+                      >
+                        Day
+                      </button>
+                      {anchors2.anchors.map((a) => (
+                        <button
+                          key={a.key}
+                          className={`chip toggle ${activeAnchor2 === a.key ? 'accent' : ''}`}
+                          onClick={() => setActiveAnchor2(a.key)}
+                          title={a.description}
+                        >
+                          {a.label}
+                          {chips2.some((c) => c.anchor === a.key) && <em> ✓</em>}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="pred-checks">
+                      {predsForAnchor(activeAnchor2, anchors2).map((p) => (
+                        <label key={p.id} className="pred-check">
+                          <input
+                            type="checkbox"
+                            checked={hasChip2(activeAnchor2, p.id)}
+                            onChange={() => toggleChip2(activeAnchor2, p.id)}
+                          />
+                          {p.label}
+                        </label>
+                      ))}
+                    </div>
+                    {chips2.length > 0 && (
+                      <div className="chips" style={{ marginTop: 10 }}>
+                        {chips2.map((c, i) => (
+                          <span key={i} className="chip accent">
+                            {anchorLabel(c.anchor, anchors2)}: {predLabel(c, anchors2)}
+                            <button
+                              className="chip-x"
+                              onClick={() => setChips2(chips2.filter((_, j) => j !== i))}
+                              title="remove"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+                <div className="hint-line" style={{ marginTop: 8 }}>
+                  No conditions = every day counts — the matching days below
+                  then simply show {market2 || 'market 2'} on the{' '}
+                  {selected} match days. Period, weekdays &amp; events above
+                  apply to both markets.
+                </div>
+              </div>
+
+              <div className="filter-block">
+                <div className="block-label">Gap ({market2 || '—'})</div>
+                <select value={gap2} onChange={(e) => setGap2(e.target.value)}>
+                  {GAPS.map((g) => (
+                    <option key={g} value={g}>
+                      {GAP_LABELS[g] ?? g}
+                    </option>
+                  ))}
+                </select>
+                <div className="block-label">Archetype ({market2 || '—'})</div>
+                <div className="chips">
+                  {ARCHETYPES.map((a) => (
+                    <button
+                      key={a}
+                      className={`chip toggle ${archetypes2.includes(a) ? 'accent' : ''}`}
+                      onClick={() => toggle(archetypes2, a, setArchetypes2)}
+                    >
+                      {ARCH_LABELS[a]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="actions">
             <button className="btn" onClick={runSearch} disabled={searching}>
               {searching ? 'searching …' : 'Search'}
             </button>
+            {!secondOn && (
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  setSecondOn(true)
+                  if (!market2 || market2 === selected) {
+                    setMarket2(markets.find((m) => m !== selected) ?? '')
+                  }
+                }}
+                title="Compare a second market — shows both alone plus the days where both setups held"
+              >
+                + second market
+              </button>
+            )}
             {result && !searching && (
               <span className="note">
                 {result.n_matches} of {result.n_total} days (
                 {fmtNum(result.match_pct, 1)} %)
+                {/* The base rate refers to the searched window, so the window
+                    is named right next to it. */}
+                {result.corpus_years > 0
+                  ? ` — last ${result.corpus_years} y, since ${fmtDate(result.corpus_from)}`
+                  : ' — full corpus'}
               </span>
             )}
           </div>
@@ -340,7 +566,7 @@ export default function SucheView({
               <h3>
                 OUTCOME <span className="status-chip">next days of the matches</span>
               </h3>
-              <ProjectionPanel r={result} />
+              <ProjectionPanel p={result.projection} cond={result} />
             </section>
           )}
 
@@ -412,6 +638,174 @@ export default function SucheView({
               </>
             )}
           </section>
+
+          {/* Detail slideshow for secondary/pair cards — own market context */}
+          {slide2 && slide2.days[slide2.idx] && (
+            <section className="stage wide">
+              <h3>DETAIL — {slide2.market}</h3>
+              <SlideshowPanel
+                market={slide2.market}
+                dates={slide2.days.map((d) => d.date)}
+                index={slide2.idx}
+                onIndex={(i) => setSlide2({ ...slide2, idx: i })}
+                onClose={() => setSlide2(null)}
+                renderFacts={(i) => <DayFacts day={slide2.days[i]} />}
+              />
+            </section>
+          )}
+
+          {result.secondary && (
+            <section className="stage wide">
+              <h3>
+                MATCHES — {result.secondary.market}{' '}
+                <span className="status-chip">
+                  {result.secondary.n_matches} of {result.secondary.n_total} days (
+                  {fmtNum(result.secondary.match_pct, 1)} %)
+                </span>
+              </h3>
+              {result.secondary.days.length === 0 ? (
+                <div className="placeholder">
+                  No day meets the second market's conditions.
+                </div>
+              ) : (
+                <div className="atlas-grid">
+                  {result.secondary.days.map((d, i) => {
+                    const chg =
+                      d.day_open && d.day_close
+                        ? ((d.day_close - d.day_open) / d.day_open) * 100
+                        : null
+                    const sec = result.secondary!
+                    return (
+                      <button
+                        key={d.date}
+                        className="atlas-card clickable"
+                        onClick={() =>
+                          setSlide2({ market: sec.market, days: sec.days, idx: i })
+                        }
+                        title="Click opens the detail above"
+                      >
+                        <div className="atlas-head">
+                          <span className="date">{fmtDate(d.date)}</span>
+                          <span className={`chg ${pctClass(chg)}`}>{fmtPct(chg)}</span>
+                        </div>
+                        <CandleChart candles={d.candles} height={110} compact />
+                        <div className="atlas-foot">
+                          <ArchBadge archetype={d.archetype} />
+                          {d.gap_direction && d.gap_direction !== 'No Data' && (
+                            <span>{d.gap_direction}</span>
+                          )}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {result.secondary.projection && (
+                <>
+                  <h3 style={{ marginTop: 16 }}>
+                    OUTCOME — {result.secondary.market}
+                    <span className="status-chip">next days of these matches</span>
+                  </h3>
+                  <ProjectionPanel p={result.secondary.projection} />
+                </>
+              )}
+            </section>
+          )}
+
+          {result.both && (
+            <section className="stage wide">
+              <h3>
+                MATCHING DAYS — both setups held{' '}
+                <span className="status-chip">{result.both.n_both} days</span>
+                {result.both.pairs.length < result.both.n_both && (
+                  <span className="status-chip">
+                    showing the latest {result.both.pairs.length}
+                  </span>
+                )}
+              </h3>
+              {result.both.n_both === 0 ? (
+                <div className="placeholder">
+                  No day satisfied both setups at once.
+                </div>
+              ) : (
+                <div
+                  className="atlas-grid"
+                  style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))' }}
+                >
+                  {result.both.pairs.map((pr, i) => {
+                    const chgOf = (d: MatchingDay) =>
+                      d.day_open && d.day_close
+                        ? ((d.day_close - d.day_open) / d.day_open) * 100
+                        : null
+                    const both = result.both!
+                    const half = (
+                      side: 'primary' | 'secondary',
+                      market: string,
+                      d: MatchingDay,
+                    ) => (
+                      <button
+                        className="clickable"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                        onClick={() =>
+                          setSlide2({
+                            market,
+                            days: both.pairs.map((x) => x[side]),
+                            idx: i,
+                          })
+                        }
+                        title={`Open ${market} detail`}
+                      >
+                        <div className="atlas-head">
+                          <span className="date">{market}</span>
+                          <span className={`chg ${pctClass(chgOf(d))}`}>
+                            {fmtPct(chgOf(d))}
+                          </span>
+                        </div>
+                        <CandleChart candles={d.candles} height={100} compact />
+                      </button>
+                    )
+                    return (
+                      <div key={pr.date} className="atlas-card">
+                        <div className="atlas-head">
+                          <span className="date">{fmtDate(pr.date)}</span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          {half('primary', result.market, pr.primary)}
+                          {half('secondary', result.secondary?.market ?? '?', pr.secondary)}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              {result.both.projection_primary && (
+                <>
+                  <h3 style={{ marginTop: 16 }}>
+                    OUTCOME — {result.market} on matching days
+                    <span className="status-chip">n = {result.both.n_both}</span>
+                  </h3>
+                  <ProjectionPanel p={result.both.projection_primary} />
+                </>
+              )}
+              {result.both.projection_secondary && (
+                <>
+                  <h3 style={{ marginTop: 16 }}>
+                    OUTCOME — {result.secondary?.market} on matching days
+                    <span className="status-chip">n = {result.both.n_both}</span>
+                  </h3>
+                  <ProjectionPanel p={result.both.projection_secondary} />
+                </>
+              )}
+            </section>
+          )}
         </>
       )}
 
@@ -446,8 +840,14 @@ function DayFacts({ day }: { day: MatchingDay }) {
   )
 }
 
-function ProjectionPanel({ r }: { r: SetupSearchResponse }) {
-  const p = r.projection!
+function ProjectionPanel({
+  p,
+  cond,
+}: {
+  p: SetupSearchProjection
+  /** Conditional tables (gap/event) — only the primary search computes them. */
+  cond?: Pick<SetupSearchResponse, 'by_gap' | 'by_event'>
+}) {
   const bins: { key: 'bull' | 'bear' | 'range_bin'; label: string; cls: string }[] = [
     { key: 'bull', label: 'Bull', cls: 'bull' },
     { key: 'bear', label: 'Bear', cls: 'bear' },
@@ -484,13 +884,13 @@ function ProjectionPanel({ r }: { r: SetupSearchResponse }) {
         ))}
       </div>
 
-      {(r.by_gap.length > 0 || r.by_event.length > 0) && (
+      {cond && (cond.by_gap.length > 0 || cond.by_event.length > 0) && (
         <div className="cond-grid">
-          {r.by_gap.length > 0 && (
-            <CondTable title="Bullish rate by gap" rows={r.by_gap} />
+          {cond.by_gap.length > 0 && (
+            <CondTable title="Bullish rate by gap" rows={cond.by_gap} />
           )}
-          {r.by_event.length > 0 && (
-            <CondTable title="Bullish rate by event" rows={r.by_event} />
+          {cond.by_event.length > 0 && (
+            <CondTable title="Bullish rate by event" rows={cond.by_event} />
           )}
         </div>
       )}

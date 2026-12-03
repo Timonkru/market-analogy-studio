@@ -9,6 +9,8 @@ Endpoints (all behind /api):
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -17,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Query
 from engine import setup_search as ss
 from engine import feature_extractor as fe
 from engine import auto_refresh as ar
+from engine import build_progress as bp
 from schemas.requests import SetupSearchRequest
 from schemas.responses import (
     AnchorOption,
@@ -26,9 +29,12 @@ from schemas.responses import (
     DayContextResponse,
     ExtraMarketSnapshot,
     MatchingDay,
+    BothPair,
+    BothSection,
     OutcomeBin,
     PredicateOption,
     ReadyAnchor,
+    SecondaryResult,
     SetupSearchAnchorsResponse,
     SetupSearchProjection,
     SetupSearchResponse,
@@ -45,16 +51,59 @@ router = APIRouter(tags=["setup-search"], prefix="/setup-search")
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
-def _ensure_features_built(market: str) -> Path:
-    """Return path to {market}_daily.parquet; build it if missing."""
-    path = ss.FEATURES_DIR / f"{market}_daily.parquet"
-    if path.exists():
-        return path
-    # Lazy build
-    logger.info(f"Building daily features for {market}...")
-    fe.build_features(market)
+# One lock per market around the ~40s feature build. Handlers run in a
+# threadpool, so without it every concurrent request for a cold market started
+# its own rebuild — the same work N times, all writing the same file.
+_build_locks: dict[str, threading.Lock] = {}
+_build_locks_guard = threading.Lock()
+
+
+def _build_lock(market: str) -> threading.Lock:
+    with _build_locks_guard:
+        return _build_locks.setdefault(market, threading.Lock())
+
+
+# A file rebuilt less than this many seconds ago is served even if the stale
+# flag is set again. Without it, auto-refresh (which merges live bars every
+# few minutes and re-flags the market) chained one full rebuild into the next
+# — from the outside it looked like every page reload restarted the build
+# from zero (Timon 2026-07-23). A few minutes of feature lag is the price,
+# and the daily features barely move within a session anyway.
+_REBUILD_DEBOUNCE_S = 15 * 60
+
+
+def _fresh_or_current(market: str, path: Path) -> bool:
     if not path.exists():
-        raise HTTPException(status_code=500, detail=f"Failed to build features for {market}")
+        return False
+    if not ar.features_are_stale(market):
+        return True
+    return (time.time() - path.stat().st_mtime) < _REBUILD_DEBOUNCE_S
+
+
+def _ensure_features_built(market: str) -> Path:
+    """Return path to {market}_daily.parquet; build it if missing or stale.
+
+    A stale file (auto-refresh pulled new bars) is still served to readers
+    until the rebuild has produced its replacement — see auto_refresh.
+    """
+    path = ss.FEATURES_DIR / f"{market}_daily.parquet"
+    if _fresh_or_current(market, path):
+        return path
+
+    with _build_lock(market):
+        # Another thread may have finished the rebuild while we waited.
+        if _fresh_or_current(market, path):
+            return path
+        logger.info(f"Building daily features for {market}...")
+        try:
+            fe.build_features(market)
+        finally:
+            # Success clears itself inside build_features; this catches the
+            # failure path so no stale "building" entry survives a crash.
+            bp.finish(market)
+        if not path.exists():
+            raise HTTPException(status_code=500, detail=f"Failed to build features for {market}")
+        ar.clear_features_stale(market)
     return path
 
 
@@ -121,10 +170,29 @@ def _row_to_matching_day(date: pd.Timestamp, row: pd.Series, candles: list[dict]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# GET /setup-search/build-status — progress of a running cold feature build
+# ─────────────────────────────────────────────────────────────────────────────
+@router.get("/build-status")
+def build_status(
+    market: str = Query(..., description="Market ID, e.g. DAX"),
+):
+    """Progress of a running daily-feature build for this market.
+
+    The cold build blocks the data endpoints for 20-240s; the frontend polls
+    this while waiting so the user sees a real bar + ETA instead of a blank
+    pane (Timon 2026-07-23). Cheap: reads an in-memory dict, no data access.
+    """
+    s = bp.get(market)
+    if s is None:
+        return {"building": False}
+    return {"building": True, **s}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # GET /setup-search/anchors
 # ─────────────────────────────────────────────────────────────────────────────
 @router.get("/anchors", response_model=SetupSearchAnchorsResponse)
-async def get_anchors(
+def get_anchors(
     market: str = Query(..., description="Market ID, e.g. DAX"),
 ):
     """Return available anchors + predicate options for a given market."""
@@ -162,14 +230,62 @@ async def get_anchors(
         anchor_predicates=anchor_preds,
         day_predicates=day_preds,
         available_events=ss.EVENT_FLAGS,
+        gap_threshold_pct=fe.gap_threshold(market),
+        big_gap_threshold_pct=fe.BIG_GAP_THRESHOLD_PCT,
     )
+
+
+def _build_day(market: str, date: pd.Timestamp, row: pd.Series) -> MatchingDay:
+    """MatchingDay incl. candles, anchor windows, counts and labels — the
+    common construction for primary, secondary and pair days."""
+    date_iso = date.strftime("%Y-%m-%d")
+    candles = ss.load_session_candles(market, date_iso, timeframe="15min")
+    md = _row_to_matching_day(date, row, candles)
+    md.anchor_windows = [
+        AnchorWindow(**a) for a in ss.compute_anchor_windows(market, date_iso, timeframe="15min")
+    ]
+    counts = ss.count_session_candles(market, date_iso, timeframe="15min")
+    md.eu_candles = counts.get("eu", 0)
+    md.us_candles = counts.get("us", 0)
+    md.candle_labels = ss.compute_candle_labels(market, candles, date_iso)
+    return md
+
+
+def _projection_model(p: dict) -> SetupSearchProjection | None:
+    """dict from ss.compute_projection → response model (None if empty)."""
+    if not p or p.get("count", 0) <= 0:
+        return None
+
+    def _bin_to_model(b: dict | None) -> OutcomeBin | None:
+        return OutcomeBin(**b) if b else None
+
+    return SetupSearchProjection(
+        count=int(p["count"]),
+        bullish_pct=float(p["bullish_pct"]),
+        bearish_pct=float(p["bearish_pct"]),
+        range_pct=float(p["range_pct"]),
+        avg_change_pct=float(p["avg_change_pct"]),
+        median_change_pct=float(p["median_change_pct"]),
+        avg_range_pct=float(p["avg_range_pct"]),
+        avg_gap_pct=float(p["avg_gap_pct"]),
+        best_change_pct=float(p["best_change_pct"]),
+        worst_change_pct=float(p["worst_change_pct"]),
+        std_change_pct=float(p["std_change_pct"]),
+        bull=_bin_to_model(p.get("bull")),
+        bear=_bin_to_model(p.get("bear")),
+        range_bin=_bin_to_model(p.get("range_bin")),
+    )
+
+
+# Pair cards carry TWO candle sets each; cap so the payload stays sane.
+_BOTH_PAIR_CAP = 60
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # POST /setup-search/filter
 # ─────────────────────────────────────────────────────────────────────────────
 @router.post("/filter", response_model=SetupSearchResponse)
-async def filter_setups(
+def filter_setups(
     req: SetupSearchRequest,
 ):
     """Apply chips + global filters, return matching days + outcome projection."""
@@ -178,6 +294,20 @@ async def filter_setups(
 
     _ensure_features_built(req.market)
     df = ss.load_daily_features(req.market)
+
+    # Period restriction (Timon 2026-07-22), same selector as today/training.
+    # Cut relative to the MOST RECENT data point, not to the server's "today" —
+    # with stale data the window would otherwise come out silently empty.
+    # Applied BEFORE n_total: the base rate has to refer to the period actually
+    # searched, otherwise "X of Y days" compares against a corpus nobody
+    # searched (same reasoning as the training base rates).
+    corpus_from = None
+    if req.years > 0 and len(df) > 0:
+        cutoff = df.index.max() - pd.Timedelta(days=req.years * 365.25)
+        df = df[df.index >= cutoff]
+    if len(df) > 0:
+        corpus_from = df.index.min().strftime("%Y-%m-%d")
+
     n_total = len(df)
 
     # Apply chips
@@ -296,34 +426,92 @@ async def filter_setups(
     # Projection (follow-up day outcomes)
     projection: SetupSearchProjection | None = None
     if req.include_projection and n_matches > 0:
-        p = ss.compute_projection(filtered, df)
-        if p.get("count", 0) > 0:
-            def _bin_to_model(b: dict | None) -> OutcomeBin | None:
-                if not b:
-                    return None
-                return OutcomeBin(**b)
-
-            projection = SetupSearchProjection(
-                count=int(p["count"]),
-                bullish_pct=float(p["bullish_pct"]),
-                bearish_pct=float(p["bearish_pct"]),
-                range_pct=float(p["range_pct"]),
-                avg_change_pct=float(p["avg_change_pct"]),
-                median_change_pct=float(p["median_change_pct"]),
-                avg_range_pct=float(p["avg_range_pct"]),
-                avg_gap_pct=float(p["avg_gap_pct"]),
-                best_change_pct=float(p["best_change_pct"]),
-                worst_change_pct=float(p["worst_change_pct"]),
-                std_change_pct=float(p["std_change_pct"]),
-                bull=_bin_to_model(p.get("bull")),
-                bear=_bin_to_model(p.get("bear")),
-                range_bin=_bin_to_model(p.get("range_bin")),
-            )
+        projection = _projection_model(ss.compute_projection(filtered, df))
 
     # Conditional analysis
     cond = ss.compute_conditional(filtered)
     by_gap = [ConditionalRow(**r) for r in cond.get("by_gap", [])]
     by_event = [ConditionalRow(**r) for r in cond.get("by_event", [])]
+
+    # ─── Second market panel (Timon 2026-07-23) ──────────────────────
+    # Three result sets: primary alone (above, deliberately NOT narrowed),
+    # secondary alone, and the matching-days intersection with paired days.
+    # Day-local conditions (chips, gap, archetypes) come from req.second;
+    # calendar-global filters (period, weekdays, events) apply to both.
+    secondary_result: SecondaryResult | None = None
+    both_section: BothSection | None = None
+    if (
+        req.second is not None
+        and req.second.market != req.market
+        and req.second.market in ss.MARKET_ANCHORS
+    ):
+        try:
+            _ensure_features_built(req.second.market)
+            df2 = ss.load_daily_features(req.second.market)
+            if req.years > 0 and len(df2) > 0:
+                cutoff2 = df2.index.max() - pd.Timedelta(days=req.years * 365.25)
+                df2 = df2[df2.index >= cutoff2]
+            n_total2 = len(df2)
+
+            filtered2 = ss.apply_chips(df2, [c.model_dump() for c in req.second.chips])
+            if req.second.archetypes and "archetype" in filtered2.columns:
+                filtered2 = filtered2[filtered2["archetype"].isin(req.second.archetypes)]
+            filtered2 = ss.apply_global_filters(
+                filtered2,
+                date_from=req.date_from,
+                date_to=req.date_to,
+                weekdays=req.weekdays,
+                gap=req.second.gap,
+                events=req.events,
+                event_proximity=req.event_proximity,
+            )
+
+            days2 = [
+                _build_day(req.second.market, d, r)
+                for d, r in filtered2.iloc[: req.max_results].iterrows()
+            ]
+            secondary_result = SecondaryResult(
+                market=req.second.market,
+                n_matches=len(filtered2),
+                n_total=n_total2,
+                match_pct=round(100 * len(filtered2) / max(n_total2, 1), 2),
+                days=days2,
+                projection=(
+                    _projection_model(ss.compute_projection(filtered2, df2))
+                    if req.include_projection and len(filtered2) > 0
+                    else None
+                ),
+            )
+
+            # Matching days: both conditions held on the same date. The cap
+            # keeps the most RECENT pairs; n_both always reports the truth.
+            common = filtered.index.intersection(filtered2.index).sort_values()
+            pairs = [
+                BothPair(
+                    date=d.strftime("%Y-%m-%d"),
+                    primary=_build_day(req.market, d, filtered.loc[d]),
+                    secondary=_build_day(req.second.market, d, filtered2.loc[d]),
+                )
+                for d in common[-_BOTH_PAIR_CAP:]
+            ]
+            both1 = filtered.loc[filtered.index.isin(common)]
+            both2 = filtered2.loc[filtered2.index.isin(common)]
+            both_section = BothSection(
+                n_both=len(common),
+                pairs=pairs,
+                projection_primary=(
+                    _projection_model(ss.compute_projection(both1, df))
+                    if req.include_projection and len(common) > 0
+                    else None
+                ),
+                projection_secondary=(
+                    _projection_model(ss.compute_projection(both2, df2))
+                    if req.include_projection and len(common) > 0
+                    else None
+                ),
+            )
+        except Exception as e:
+            logger.warning(f"Second market {req.second.market} failed: {e}", exc_info=True)
 
     return SetupSearchResponse(
         market=req.market,
@@ -334,6 +522,10 @@ async def filter_setups(
         projection=projection,
         by_gap=by_gap,
         by_event=by_event,
+        corpus_from=corpus_from,
+        corpus_years=req.years,
+        secondary=secondary_result,
+        both=both_section,
     )
 
 
@@ -341,7 +533,7 @@ async def filter_setups(
 # GET /setup-search/day-context — one day with before/after for detail charts
 # ─────────────────────────────────────────────────────────────────────────────
 @router.get("/day-context", response_model=DayContextResponse)
-async def day_context(
+def day_context(
     market: str = Query(..., description="Market ID"),
     date: str = Query(..., description="Trading day YYYY-MM-DD"),
     timeframe: str = Query("15min", description="'15min' or '5min'"),
@@ -398,7 +590,7 @@ async def day_context(
 # GET /setup-search/today-features
 # ─────────────────────────────────────────────────────────────────────────────
 @router.get("/today-features", response_model=TodayFeaturesResponse)
-async def today_features_endpoint(
+def today_features_endpoint(
     market: str = Query(..., description="Market ID, e.g. DAX"),
     timeframe: str = Query("15min", description="'15min' or '5min' (chart view)"),
 ):
@@ -436,7 +628,11 @@ async def today_features_endpoint(
     today_gap_dir = "No Data"
     if payload.get("date"):
         try:
-            today_candles_raw = ss.load_session_candles(market, payload["date"], timeframe=timeframe)
+            # include_overnight: the Today chart shows the trading day from its
+            # open (ONR visible), like the analog charts — not from session open.
+            today_candles_raw = ss.load_session_candles(
+                market, payload["date"], timeframe=timeframe, include_overnight=True
+            )
             today_labels_raw = ss.compute_candle_labels(market, today_candles_raw, payload["date"])
             today_anchors_raw = ss.compute_anchor_windows(market, payload["date"], timeframe=timeframe)
             today_counts = ss.count_session_candles(market, payload["date"], timeframe=timeframe)

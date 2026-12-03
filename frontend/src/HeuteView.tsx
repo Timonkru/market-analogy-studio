@@ -6,7 +6,7 @@
  * days like this carried on (rest of the day from the overlap point).
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   MarketInfo,
   TodayAnalog,
@@ -22,11 +22,55 @@ import {
   fmtDate,
   fmtNum,
   fmtPct,
+  LoadingPane,
   loadTrainingStats,
   pctClass,
 } from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
+
+/** "eu1_15m" -> "EU 1st" */
+function anchorLabel(key: string): string {
+  const m = key.match(/^(eu|us)(\d)/)
+  if (!m) return key
+  const n = Number(m[2])
+  const ord = n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`
+  return `${m[1].toUpperCase()} ${ord}`
+}
+
+// Score components in Timon's priority order (22.07.): the two 15min anchor
+// candles first, then gap, then the relation to the overnight range.
+const WEIGHT_ORDER: { key: string; label: string }[] = [
+  { key: 'anchor_eu', label: 'EU 15m anchor' },
+  { key: 'anchor_us', label: 'US 15m anchor' },
+  { key: 'gap', label: 'gap' },
+  { key: 'onr', label: 'ONR relation' },
+  { key: 'pattern', label: 'day shape' },
+  { key: 'prev', label: 'previous day' },
+  { key: 'events', label: 'events' },
+]
+
+/** Clock time of a candle. The marker used to read "now", but it marks where
+ *  today's printed candles END — with the data lagging (measured 180 min on
+ *  2026-07-22) that is not the current time. Showing the real time instead. */
+function fmtClock(iso: string | null | undefined): string | undefined {
+  if (!iso) return undefined
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return undefined
+  return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+}
+
+// Period selector for the analog search (Timon 2026-07-22) — same options as
+// training. Restricting the corpus is a real trade-off, not a cosmetic filter:
+// a shorter window matches the current regime but leaves fewer candidates, so
+// the search pool is always displayed next to the result.
+const PERIODS: { label: string; years: number }[] = [
+  { label: '1 Y', years: 1 },
+  { label: '2 Y', years: 2 },
+  { label: '3 Y', years: 3 },
+  { label: '5 Y', years: 5 },
+  { label: 'all', years: 0 },
+]
 
 // Readable labels for the engine's predicate ids (the rest is shown raw)
 const PRED_LABELS: Record<string, string> = {
@@ -61,28 +105,50 @@ export default function HeuteView({
   const [analyzing, setAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState<string | null>(null)
   const [selIdx, setSelIdx] = useState<number | null>(null)
+  const [years, setYears] = useState<number>(0)
 
-  const runAnalysis = useCallback((market: string) => {
-    setAnalyzing(true)
+  // Per-market cache, stale-while-revalidate (Timon 2026-07-23: switching
+  // back to an already-loaded market re-ran the whole wait). Cached results
+  // show INSTANTLY; a silent background refetch then replaces them — so the
+  // view is immediate but never permanently stale on a live trading day.
+  const todayCache = useRef<Record<string, TodayFeaturesResponse>>({})
+  const analysisCache = useRef<Record<string, TodayAnalogsResponse>>({})
+
+  const runAnalysis = useCallback((market: string, y: number, quiet = false) => {
+    if (!quiet) {
+      setAnalyzing(true)
+      setSelIdx(null)
+    }
     setAnalysisError(null)
-    setSelIdx(null)
-    postAnalyzeToday(market)
-      .then((d) => setAnalysis(d))
+    postAnalyzeToday(market, 10, y)
+      .then((d) => {
+        analysisCache.current[`${market}|${y}`] = d
+        setAnalysis(d)
+      })
       .catch((e) => setAnalysisError(String(e.message ?? e)))
-      .finally(() => setAnalyzing(false))
+      .finally(() => {
+        if (!quiet) setAnalyzing(false)
+      })
   }, [])
 
   // Today's state (the chart follows the 15m/5m toggle)
   useEffect(() => {
     setTodayError(null)
-    setTodayLoading(true)
+    const cached = todayCache.current[`${selected}|${tf1}`]
+    if (cached) {
+      setTodayF(cached) // instant; the fetch below refreshes silently
+    } else {
+      setTodayF(null)
+      setTodayLoading(true)
+    }
     let stale = false
     getTodayFeatures(selected, tf1)
       .then((d) => {
+        todayCache.current[`${selected}|${tf1}`] = d
         if (!stale) setTodayF(d)
       })
       .catch((e) => {
-        if (!stale) setTodayError(String(e.message ?? e))
+        if (!stale && !cached) setTodayError(String(e.message ?? e))
       })
       .finally(() => {
         if (!stale) setTodayLoading(false)
@@ -92,12 +158,18 @@ export default function HeuteView({
     }
   }, [selected, tf1])
 
-  // Find analogs automatically — no extra click needed (Timon 19.07.)
+  // Find analogs automatically — no extra click needed (Timon 19.07.).
+  // The period is part of the query, so changing it re-runs the search.
   useEffect(() => {
-    setTodayF(null)
-    setAnalysis(null)
-    runAnalysis(selected)
-  }, [selected, runAnalysis])
+    const cached = analysisCache.current[`${selected}|${years}`]
+    if (cached) {
+      setAnalysis(cached)
+      runAnalysis(selected, years, true)
+    } else {
+      setAnalysis(null)
+      runAnalysis(selected, years)
+    }
+  }, [selected, years, runAnalysis])
 
   const others = markets
     .map((m) => m.id)
@@ -160,10 +232,7 @@ export default function HeuteView({
         </h3>
 
         {todayLoading ? (
-          <div className="placeholder">
-            Loading day state … (the first time a market is opened its day
-            features are computed once, which can take a minute)
-          </div>
+          <LoadingPane market={selected} active label="Loading day state" />
         ) : todayError ? (
           <div className="notice">Day state could not be loaded: {todayError}</div>
         ) : todayF ? (
@@ -263,8 +332,10 @@ export default function HeuteView({
                     splitIndex={
                       analysis.today_is_complete
                         ? undefined
-                        : analysis.analogs[0].n_candles_compared
+                        : analysis.analogs[0].split_index
                     }
+                    splitLabel={fmtClock(analysis.analogs[0].overlap_end_ts)}
+                    windows={analysis.analogs[0].anchor_windows}
                     title={`Analog #1 · ${fmtDate(analysis.analogs[0].date)} · ${fmtNum(
                       analysis.analogs[0].overlap_pct,
                       1,
@@ -307,6 +378,18 @@ export default function HeuteView({
               largest overlap across {analysis.today_n_candles} candles
             </span>
           )}
+          <span className="tf-toggle">
+            {PERIODS.map((p) => (
+              <button
+                key={p.years}
+                className={`chip toggle ${years === p.years ? 'accent' : ''}`}
+                onClick={() => setYears(p.years)}
+                title="Period the analogs are searched in"
+              >
+                {p.label}
+              </button>
+            ))}
+          </span>
         </h3>
 
         {analyzing && (
@@ -321,10 +404,31 @@ export default function HeuteView({
         {analysis && !analyzing && (
           <>
             <div className="twin-meta">
-              the {analysis.analogs.length} most similar days
+              the {analysis.analogs.length} most similar days — searched in{' '}
+              {analysis.corpus_days} days
+              {analysis.corpus_from ? ` since ${fmtDate(analysis.corpus_from)}` : ''}
+              {analysis.corpus_years > 0 ? ` (last ${analysis.corpus_years} y)` : ' (full corpus)'}
+              <span className="status-chip" title="Session open vs previous session close">
+                gap {fmtPct(analysis.today_gap_pct)}
+              </span>
+              {/* An honest blank: without overnight candles there is no range
+                  to relate to, and the component is then dropped from the
+                  ranking instead of quietly counting as a match. */}
+              <span
+                className="status-chip"
+                title={
+                  analysis.today_onr_rel == null
+                    ? 'No overnight candles in the data — this component did NOT rank today'
+                    : 'Where the EU anchor closed relative to the overnight range'
+                }
+              >
+                {analysis.today_onr_rel == null
+                  ? 'ONR unavailable'
+                  : `ONR ${analysis.today_onr_rel}`}
+              </span>
               <button
                 className="btn ghost small"
-                onClick={() => runAnalysis(selected)}
+                onClick={() => runAnalysis(selected, years)}
                 disabled={analyzing}
               >
                 recompute
@@ -353,7 +457,7 @@ export default function HeuteView({
                   <Sparkline
                     values={t.closes_normalized}
                     splitIndex={
-                      analysis.today_is_complete ? undefined : t.n_candles_compared
+                      analysis.today_is_complete ? undefined : t.split_index
                     }
                   />
                   <div className="twin-foot">
@@ -375,6 +479,30 @@ export default function HeuteView({
               ))}
             </div>
             <div className="hint-line">
+              {/* The precondition comes first: these days do not merely score
+                  well, they reproduce today's anchor pattern candle for candle. */}
+              <strong>Required pattern:</strong>{' '}
+              {Object.entries(analysis.anchor_required)
+                .map(([k, bull]) => `${anchorLabel(k)} ${bull ? '▲' : '▼'}`)
+                .join(' · ') || 'none (no anchor candles yet)'}
+              {' — '}
+              {analysis.cohort_days} of {analysis.corpus_days} days match it.
+              {analysis.anchor_skipped_doji.length > 0 && (
+                <>
+                  {' '}
+                  {analysis.anchor_skipped_doji.map(anchorLabel).join(', ')} left out:
+                  body too small to call a direction.
+                </>
+              )}
+              <br />
+              {/* What ranked these days — a component absent from active_weights
+                  contributed nothing, and saying so beats implying it did. */}
+              Ranked by: {WEIGHT_ORDER.filter((w) => analysis.active_weights[w.key])
+                .map((w) => `${w.label} ${Math.round(analysis.active_weights[w.key] * 100)} %`)
+                .join(' · ')}
+              {analysis.active_weights['onr'] == null &&
+                ' — overnight range not included, today has no overnight data.'}
+              <br />
               Clicking a card opens the detail with previous/next day context and
               a 15m/5m toggle.
               {!analysis.today_is_complete &&
@@ -389,6 +517,11 @@ export default function HeuteView({
                 onIndex={setSelIdx}
                 onClose={() => setSelIdx(null)}
                 splitFor={
+                  // NOT split_index here: the slideshow draws session-cropped
+                  // candles (day_candles start AT the session open), so the
+                  // count from the session open is already the right offset.
+                  // The card charts above use the full day array and therefore
+                  // need split_index. Two index spaces — do not mix them up.
                   analysis.today_is_complete
                     ? undefined
                     : (i) => analysis.analogs[i]?.n_candles_compared
@@ -412,9 +545,13 @@ export default function HeuteView({
           <span className="step">3</span>OUTCOME
           {analysis && (
             <span className="status-chip">
+              {/* Not "from now": the remainder is measured from today's LAST
+                  PRINTED candle, which lags the clock when the data does. */}
               {analysis.today_is_complete
                 ? 'how these days ended'
-                : 'rest of the day from now'}
+                : `rest of the day from ${
+                    fmtClock(analysis.analogs[0]?.overlap_end_ts) ?? 'the last candle'
+                  }`}
             </span>
           )}
         </h3>

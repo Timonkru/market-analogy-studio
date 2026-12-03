@@ -9,7 +9,7 @@ router = APIRouter(tags=["markets"])
 
 
 @router.get("/markets", response_model=MarketsResponse)
-async def list_markets(
+def list_markets(
     request: Request,
 ):
     """List available markets with date ranges and metadata."""

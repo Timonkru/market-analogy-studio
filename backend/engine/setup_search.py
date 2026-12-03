@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from engine.data_loader import read_parquet_cached
+from engine.feature_extractor import BIG_GAP_THRESHOLD_PCT, gap_threshold
 
 logger = logging.getLogger(__name__)
 
@@ -386,11 +387,21 @@ def _market_tz_index(market: str, timeframe: str):
     return idx
 
 
-def load_session_candles(market: str, date_iso: str, timeframe: str = "15min") -> list[dict]:
+def load_session_candles(
+    market: str,
+    date_iso: str,
+    timeframe: str = "15min",
+    include_overnight: bool = False,
+) -> list[dict]:
     """Load OHLCV candles for one trading day, cropped to the market's session window.
 
     Uses MARKET_SESSION to filter out overnight/quiet hours so the chart shows
     only the actual trading-session candles.
+
+    include_overnight (Timon 2026-07-23): start the window at the market's
+    trading-day open (e.g. DAX 02:00) instead of the session open (09:00), so
+    the overnight range is visible — the Today chart then spans the same hours
+    as the analog charts next to it instead of starting mid-day.
     """
     df = read_parquet_cached(PROCESSED_DIR / f"{market}_{timeframe}.parquet")
     if df is None or df.empty:
@@ -408,6 +419,13 @@ def load_session_candles(market: str, date_iso: str, timeframe: str = "15min") -
         tz = session["tz"]
         start_h, start_m = session["start"]
         end_h, end_m = session["end"]
+        if include_overnight:
+            # From local midnight instead of session open. The analog charts
+            # next door show the preprocessor's calendar-day arrays (DAX from
+            # 02:00), so this makes Today span the same hours. NOT the full
+            # ONR window — that starts on the PREVIOUS day (DAX 17:30) and
+            # its extent is already on the chart via the ONR-H/L lines.
+            start_h, start_m = 0, 0
         # Build session start/end in market-local tz on the target date
         day = pd.Timestamp(date_iso).date()
         start_dt = pd.Timestamp(f"{day} {start_h:02d}:{start_m:02d}", tz=tz)
@@ -508,9 +526,9 @@ def apply_global_filters(
         elif gap == "No Gap":
             mask &= df["gap_direction"] == "No Gap"
         elif gap == "Big Gap Up":
-            mask &= df["gap_pct"] > 0.5
+            mask &= df["gap_pct"] > BIG_GAP_THRESHOLD_PCT
         elif gap == "Big Gap Down":
-            mask &= df["gap_pct"] < -0.5
+            mask &= df["gap_pct"] < -BIG_GAP_THRESHOLD_PCT
 
     # Event filter
     selected_events = set(events or [])

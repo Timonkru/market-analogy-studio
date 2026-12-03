@@ -13,6 +13,16 @@ import { ARCHETYPES, ARCH_LABELS, SlideshowPanel, fmtDate, fmtNum, fmtPct, pctCl
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
 const PAGE = 24
 
+// Period selector — same options as Today/Training (Timon 2026-07-23). The
+// base rates shown belong to the selected window, not the whole corpus.
+const PERIODS: { label: string; years: number }[] = [
+  { label: '1 Y', years: 1 },
+  { label: '2 Y', years: 2 },
+  { label: '3 Y', years: 3 },
+  { label: '5 Y', years: 5 },
+  { label: 'all', years: 0 },
+]
+
 export default function AtlasView({
   markets,
   selected,
@@ -33,6 +43,7 @@ export default function AtlasView({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selIdx, setSelIdx] = useState<number | null>(null)
+  const [years, setYears] = useState<number>(0)
 
   useEffect(() => {
     setData(null)
@@ -41,7 +52,7 @@ export default function AtlasView({
     setSelIdx(null)
     setLoading(true)
     let stale = false
-    getAtlas(selected, archetype, 0, PAGE)
+    getAtlas(selected, archetype, 0, PAGE, years)
       .then((d) => {
         if (stale) return
         setData(d)
@@ -52,12 +63,12 @@ export default function AtlasView({
     return () => {
       stale = true
     }
-  }, [selected, archetype])
+  }, [selected, archetype, years])
 
   const loadMore = () => {
     if (!data) return
     setLoading(true)
-    getAtlas(selected, archetype, days.length, PAGE)
+    getAtlas(selected, archetype, days.length, PAGE, years)
       .then((d) => setDays([...days, ...d.days]))
       .catch((e) => setError(String(e.message ?? e)))
       .finally(() => setLoading(false))
@@ -107,11 +118,24 @@ export default function AtlasView({
             {data?.counts[a] != null && <em> {data.counts[a]}</em>}
           </button>
         ))}
+        <span className="tf-toggle" style={{ marginLeft: 'auto' }}>
+          {PERIODS.map((p) => (
+            <button
+              key={p.years}
+              className={`chip toggle ${years === p.years ? 'accent' : ''}`}
+              onClick={() => setYears(p.years)}
+              title="Period the gallery and base rates are drawn from"
+            >
+              {p.label}
+            </button>
+          ))}
+        </span>
       </div>
 
       {data && (
         <div className="twin-meta">
-          {data.n_category} of {data.n_total} classified days are{' '}
+          {data.n_category} of {data.n_total} classified days
+          {years > 0 ? ` (last ${years} y)` : ''} are{' '}
           <strong>{ARCH_LABELS[archetype]}</strong> (
           {fmtNum((100 * data.n_category) / Math.max(data.n_total, 1), 1)} % base rate)
           <button className="btn ghost small" onClick={() => onRefine(archetype)}>

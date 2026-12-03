@@ -1,6 +1,13 @@
 """
 Market Analogy Engine — FastAPI Backend
 Serves DTW-based similarity analysis to the React frontend.
+
+NOTE on route handlers: every endpoint here is a plain `def`, never `async def`.
+The work behind them (parquet reads, pandas, DTW) is blocking and CPU-bound; as
+coroutines they ran ON the event loop, so a single slow analysis froze the
+entire API — /api/health included — and the UI sat at "connecting …". As sync
+handlers FastAPI runs them in a threadpool, so requests no longer block each
+other. Do not "modernise" them back to async without making the work awaitable.
 """
 
 import os

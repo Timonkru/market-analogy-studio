@@ -17,6 +17,10 @@ interface Props {
   title?: string
   /** Index up to which the overlap with today reaches (marker line). */
   splitIndex?: number
+  /** Marker label. Defaults to the clock time of the overlap end — NOT "now":
+   *  the marker sits at the last candle printed today, which lags the real
+   *  time whenever the data does. */
+  splitLabel?: string
   /** [from, to) — candles outside (previous/next day) are dimmed. */
   focusRange?: [number, number]
   /** Do NOT draw candles from this index on (training: hidden remainder),
@@ -57,6 +61,7 @@ export default function CandleChart({
   windows = [],
   title,
   splitIndex,
+  splitLabel,
   focusRange,
   hideFrom,
   compact = false,
@@ -343,7 +348,7 @@ export default function CandleChart({
               fill="var(--accent)"
               fontFamily="var(--mono)"
             >
-              now
+              {splitLabel ?? fmtTime(candles[splitIndex! - 1]?.timestamp ?? '')}
             </text>
           </g>
         )}

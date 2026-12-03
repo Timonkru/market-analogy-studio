@@ -180,6 +180,21 @@ export function getTodayFeatures(
   return fetch(`/api/setup-search/today-features?${p}`).then(jsonOrThrow)
 }
 
+/** Progress of a running cold feature build (20-240s per market). Polled
+ *  while a data request is in flight so the wait shows a bar + ETA. */
+export interface BuildStatus {
+  building: boolean
+  done?: number
+  total?: number
+  pct?: number
+  eta_seconds?: number | null
+}
+
+export function getBuildStatus(market: string): Promise<BuildStatus> {
+  const p = new URLSearchParams({ market })
+  return fetch(`/api/setup-search/build-status?${p}`).then(jsonOrThrow)
+}
+
 // ─── Today analogy (today = the reference) ──────────────────────────────────
 
 export interface TodayAnalog {
@@ -191,6 +206,16 @@ export interface TodayAnalog {
   archetype: string | null
   overlap_pct: number
   n_candles_compared: number
+  /** Marker position inside THIS day's own candle array (candles/closes_normalized). */
+  split_index: number
+  /** Clock time the overlap reaches to — the marker is labelled with it. */
+  overlap_end_ts: string | null
+  gap_pct: number | null
+  onr_pct: number | null
+  onr_rel: string | null
+  anchor_eu_dist: number | null
+  anchor_us_dist: number | null
+  anchor_windows: AnchorWindow[]
   prev_similarity_pct: number
   day_change_pct: number
   rest_change_pct: number | null
@@ -228,14 +253,33 @@ export interface TodayAnalogsResponse {
   current_price: number
   analogs: TodayAnalog[]
   rest_outcome: RestOutcome | null
+  corpus_days: number
+  corpus_from: string | null
+  corpus_years: number
+  today_gap_pct: number | null
+  today_onr_pct: number | null
+  today_onr_rel: string | null
+  /** Anchor candles a day HAD to reproduce (hard precondition). */
+  anchor_required: Record<string, boolean>
+  /** Anchors left out of the precondition because they are near-dojis. */
+  anchor_skipped_doji: string[]
+  /** Days that satisfied the precondition — the cohort the analogs come from. */
+  cohort_days: number
+  /** Score components that actually ranked today, already renormalised.
+   *  A component missing here did NOT influence the order. */
+  active_weights: Record<string, number>
   computed_at: string
 }
 
-export function postAnalyzeToday(market: string, topN = 10): Promise<TodayAnalogsResponse> {
+export function postAnalyzeToday(
+  market: string,
+  topN = 10,
+  years = 0,
+): Promise<TodayAnalogsResponse> {
   return fetch('/api/analyze/today', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ market, timeframe: '15min', top_n: topN }),
+    body: JSON.stringify({ market, timeframe: '15min', top_n: topN, years }),
   }).then(jsonOrThrow)
 }
 
@@ -259,6 +303,9 @@ export interface AnchorsResponse {
   anchor_predicates: PredicateOption[]
   day_predicates: PredicateOption[]
   available_events: string[]
+  /** Gap filter definition for this market — shown verbatim in the UI. */
+  gap_threshold_pct: number
+  big_gap_threshold_pct: number
 }
 
 export interface ChipFilter {
@@ -318,6 +365,28 @@ export interface ConditionalRow {
   avg_range: number | null
 }
 
+export interface SecondaryResult {
+  market: string
+  n_matches: number
+  n_total: number
+  match_pct: number
+  days: MatchingDay[]
+  projection: SetupSearchProjection | null
+}
+
+export interface BothPair {
+  date: string
+  primary: MatchingDay
+  secondary: MatchingDay
+}
+
+export interface BothSection {
+  n_both: number
+  pairs: BothPair[]
+  projection_primary: SetupSearchProjection | null
+  projection_secondary: SetupSearchProjection | null
+}
+
 export interface SetupSearchResponse {
   market: string
   n_matches: number
@@ -327,6 +396,19 @@ export interface SetupSearchResponse {
   projection: SetupSearchProjection | null
   by_gap: ConditionalRow[]
   by_event: ConditionalRow[]
+  /** Period the search ran on — n_total and match_pct refer to THIS window. */
+  corpus_from: string | null
+  corpus_years: number
+  /** Second-market panel: market 2 alone + matching-days intersection. */
+  secondary: SecondaryResult | null
+  both: BothSection | null
+}
+
+export interface SecondMarketFilter {
+  market: string
+  chips: ChipFilter[]
+  gap: string
+  archetypes: string[]
 }
 
 export interface SetupSearchQuery {
@@ -339,8 +421,10 @@ export interface SetupSearchQuery {
   event_proximity: string
   date_from?: string | null
   date_to?: string | null
+  years?: number
   max_results?: number
   offset?: number
+  second?: SecondMarketFilter | null
 }
 
 export function getAnchors(market: string): Promise<AnchorsResponse> {
@@ -361,9 +445,11 @@ export function postFilter(q: SetupSearchQuery): Promise<SetupSearchResponse> {
       event_proximity: q.event_proximity,
       date_from: q.date_from ?? null,
       date_to: q.date_to ?? null,
+      years: q.years ?? 0,
       include_projection: true,
       max_results: q.max_results ?? 60,
       offset: q.offset ?? 0,
+      second: q.second ?? null,
     }),
   }).then(jsonOrThrow)
 }
@@ -398,12 +484,14 @@ export function getAtlas(
   archetype: string,
   offset = 0,
   limit = 24,
+  years = 0,
 ): Promise<AtlasResponse> {
   const p = new URLSearchParams({
     market,
     archetype,
     offset: String(offset),
     limit: String(limit),
+    years: String(years),
   })
   return fetch(`/api/atlas/gallery?${p}`).then(jsonOrThrow)
 }

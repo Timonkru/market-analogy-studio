@@ -6,6 +6,7 @@ Adapted for FastAPI: no CSV upload, configurable data directory.
 import os
 import pandas as pd
 import numpy as np
+import pyarrow.parquet as pq
 from pathlib import Path
 from typing import Optional
 from datetime import datetime, timedelta
@@ -176,6 +177,17 @@ def load_market_data(market: str, timeframe: str = "15min") -> Optional[pd.DataF
     return combined.copy()
 
 
+# ── Live-fetch throttle ──────────────────────────────────────────────────────
+# The local parquet files are refreshed once per weekday (07:15 task), so
+# outside that window every request sees "data older than 20 min" and would
+# fire a fresh yfinance download — per market, inside the request. One stalled
+# HTTP call then stalls the whole view. We remember the last attempt per
+# market/timeframe and skip re-fetching within the cooldown.
+YF_TIMEOUT_SECONDS = 8
+YF_RETRY_COOLDOWN_SECONDS = 300
+_YF_LAST_ATTEMPT: dict[str, datetime] = {}
+
+
 def fetch_yfinance_data(market: str, timeframe: str = "15min") -> Optional[pd.DataFrame]:
     """
     Fetch recent intraday data from yfinance as live fallback.
@@ -185,6 +197,12 @@ def fetch_yfinance_data(market: str, timeframe: str = "15min") -> Optional[pd.Da
     if ticker is None:
         logger.warning(f"No yfinance symbol for market '{market}'")
         return None
+
+    key = f"{market}_{timeframe}"
+    last = _YF_LAST_ATTEMPT.get(key)
+    if last is not None and (datetime.now() - last).total_seconds() < YF_RETRY_COOLDOWN_SECONDS:
+        return None
+    _YF_LAST_ATTEMPT[key] = datetime.now()
 
     try:
         import yfinance as yf
@@ -196,7 +214,13 @@ def fetch_yfinance_data(market: str, timeframe: str = "15min") -> Optional[pd.Da
     yf_period = "60d"
 
     try:
-        df = yf.download(ticker, period=yf_period, interval=yf_interval, progress=False)
+        df = yf.download(
+            ticker,
+            period=yf_period,
+            interval=yf_interval,
+            progress=False,
+            timeout=YF_TIMEOUT_SECONDS,
+        )
     except Exception as e:
         logger.warning(f"yfinance download failed for {ticker}: {e}")
         return None
@@ -269,8 +293,67 @@ def load_market_data_with_live(
     return combined
 
 
+def _parquet_index_range(path: Path) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """First/last index timestamp of a parquet file, read from the row-group
+    statistics in the footer — WITHOUT decoding any data.
+
+    /api/markets needs nothing but these two timestamps per file. Loading the
+    frames for that meant reading ~458 MB across 16 markets × 2 timeframes on
+    every cold call (measured 53 s, blocking the whole API). The footer path
+    measures 0.11 s for all 32 files and returns identical dates.
+    """
+    if not path.exists():
+        return None
+    try:
+        pf = pq.ParquetFile(path)
+        index_cols = (pf.schema_arrow.pandas_metadata or {}).get("index_columns") or []
+        index_col = next((c for c in index_cols if isinstance(c, str)), None)
+        if index_col is None:
+            return None
+
+        md = pf.metadata
+        names = [md.row_group(0).column(i).path_in_schema for i in range(md.num_columns)]
+        if index_col not in names:
+            return None
+        col_idx = names.index(index_col)
+
+        lo = hi = None
+        for g in range(md.num_row_groups):
+            stats = md.row_group(g).column(col_idx).statistics
+            if stats is None or not stats.has_min_max:
+                return None  # no usable statistics -> caller falls back
+            lo = stats.min if lo is None or stats.min < lo else lo
+            hi = stats.max if hi is None or stats.max > hi else hi
+        if lo is None or hi is None:
+            return None
+        return (pd.Timestamp(lo), pd.Timestamp(hi))
+    except Exception as e:
+        logger.warning(f"Parquet footer read failed for {path.name}: {e}")
+        return None
+
+
 def get_timeframe_daterange(market: str, timeframe: str) -> tuple[str, str] | None:
     """Return (start_date, end_date) strings for a market/timeframe combo."""
+    _ensure_dirs()
+
+    # 15min data is merged from the native M15 file plus aggregated M5, so the
+    # range is the union of both sources — same semantics as load_market_data.
+    sources = [timeframe, "5min"] if timeframe == "15min" else [timeframe]
+
+    lo = hi = None
+    footer_ok = False
+    for tf in dict.fromkeys(sources):
+        rng = _parquet_index_range(PROCESSED_DIR / f"{market}_{tf}.parquet")
+        if rng is None:
+            continue
+        footer_ok = True
+        lo = rng[0] if lo is None or rng[0] < lo else lo
+        hi = rng[1] if hi is None or rng[1] > hi else hi
+
+    if footer_ok and lo is not None and hi is not None:
+        return (str(lo.date()), str(hi.date()))
+
+    # Fallback: no statistics in the footer — pay for the full load.
     df = load_market_data(market, timeframe)
     if df is None or df.empty:
         return None

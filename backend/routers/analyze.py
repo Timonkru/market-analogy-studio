@@ -4,13 +4,14 @@ Ported from the Streamlit app.py orchestration logic.
 """
 
 import numpy as np
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Request
 
 from engine.data_loader import load_market_data_with_live
 from engine.preprocessor import extract_all_day_features, normalize_minmax, detect_today_features
 from engine.similarity_engine import (
     find_similar_days, find_today_analogs, compute_outcome_stats, rerank_by_today_start,
+    session_context,
 )
 from engine.calendar_service import create_sample_calendar, tag_days_with_events
 from schemas.requests import AnalyzeRequest, AnalyzeTodayRequest
@@ -150,6 +151,85 @@ def _stats_to_response(stats: dict) -> OutcomeStats:
     )
 
 
+# The anchor candles whose DIRECTION a candidate must reproduce (Timon
+# 2026-07-22: "the rest is debatable, these factors are not").
+ANCHOR_KEYS = ["eu1_15m", "eu2_15m", "eu7_15m", "us1_15m", "us2_15m", "us7_15m"]
+
+
+def _anchor_context(fdf) -> dict[str, dict]:
+    """Per-date EU/US anchor candles + ONR relation, read from the daily
+    features — the SAME source Setup Search uses, so both views agree on what
+    an anchor candle is (Timon's premise #1, 2026-07-22)."""
+    if fdf is None or len(fdf) == 0:
+        return {}
+
+    def _f(row, key):
+        v = row.get(key)
+        if v is None:
+            return None
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return None if np.isnan(f) else f
+
+    def _anchor(row, pfx):
+        if row.get(f"{pfx}_missing") is True:
+            return None
+        o, c = _f(row, f"{pfx}_o"), _f(row, f"{pfx}_c")
+        rng = _f(row, f"{pfx}_range")
+        if o is None or c is None or not o:
+            return None
+        return {
+            "bullish": bool(row.get(f"{pfx}_bullish")),
+            "body_ratio": _f(row, f"{pfx}_body_ratio"),
+            "close_pos": _f(row, f"{pfx}_close_pos"),
+            "range_pct": (rng / o * 100) if rng is not None else None,
+        }
+
+    prefixes = tuple(f"{k}_" for k in ANCHOR_KEYS)
+    cols = [c for c in fdf.columns if c.startswith(prefixes) or c.startswith("onr_")]
+    out: dict[str, dict] = {}
+    for date, row in fdf[cols].to_dict("index").items():
+        hi, lo = _f(row, "onr_high"), _f(row, "onr_low")
+        close = _f(row, "eu1_15m_c")
+        onr_rel = onr_pos = None
+        if hi is not None and lo is not None and close is not None and hi > lo:
+            onr_rel = "above" if close > hi else "below" if close < lo else "inside"
+            onr_pos = (close - lo) / (hi - lo)
+        anchors = {k: _anchor(row, k) for k in ANCHOR_KEYS}
+        out[date.strftime("%Y-%m-%d")] = {
+            "anchors": anchors,
+            "eu": anchors["eu1_15m"],
+            "us": anchors["us1_15m"],
+            "onr_rel": onr_rel,
+            "onr_pos": onr_pos,
+        }
+    return out
+
+
+def _anchor_windows(market: str, date_iso: str):
+    """EU/US anchor bands for one day — same helper the today chart, the
+    slideshow and training already use, so the bands sit identically."""
+    try:
+        from engine import setup_search as ss
+        from schemas.responses import AnchorWindow as _AW
+        return [_AW(**a) for a in ss.compute_anchor_windows(market, date_iso, timeframe="15min")]
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"Anchor windows failed for {date_iso}: {e}")
+        return []
+
+
+def _candle_ts(day: dict, idx: int) -> str | None:
+    """ISO timestamp of one candle — lets the UI label the marker with the real
+    clock time instead of calling it "now"."""
+    ts = day.get("timestamps")
+    if ts is None or idx < 0 or idx >= len(ts):
+        return None
+    return str(ts[idx])
+
+
 def _sf(v) -> float | None:
     """Safe float conversion (handles numpy types and None)."""
     if v is None:
@@ -158,7 +238,7 @@ def _sf(v) -> float | None:
 
 
 @router.post("/analyze/today", response_model=TodayAnalogsResponse)
-async def analyze_today(
+def analyze_today(
     req: AnalyzeTodayRequest,
     request: Request,
 ):
@@ -179,10 +259,30 @@ async def analyze_today(
     today = all_features[-1]
     prev_day = all_features[-2] if len(all_features) >= 2 else None
 
-    results = find_today_analogs(today, prev_day, all_features, top_n=req.top_n)
+    # Period restriction (Timon 2026-07-22), same selector as training: search
+    # for analogs only in the last N years. The cutoff is relative to the MOST
+    # RECENT data point, not to the server's "today" — with stale data the
+    # window would otherwise silently come out empty (same reasoning as
+    # routers/training.py). Slicing off a tail keeps the days adjacent, so the
+    # previous-day context of each candidate stays intact.
+    candidates = all_features
+    if req.years > 0:
+        cutoff = (
+            datetime.strptime(all_features[-1]["date"], "%Y-%m-%d")
+            - timedelta(days=req.years * 365.25)
+        ).strftime("%Y-%m-%d")
+        candidates = [d for d in all_features if d["date"] >= cutoff]
 
-    # Archetype lookup (daily features); empty = no badges, no hard fail
+    # Anchor both sides on the market's session open (Timon 2026-07-22).
+    from engine.setup_search import MARKET_SESSION
+    session = MARKET_SESSION.get(req.market)
+
+    # Daily features carry the archetypes AND the anchor candles / ONR that the
+    # ranking is built on, so they are loaded BEFORE the search. Missing ones
+    # are not fatal: badges stay empty and the affected score components drop
+    # out (see find_today_analogs), rather than the request failing.
     arch_by_date: dict[str, str] = {}
+    ctx_by_date: dict[str, dict] = {}
     try:
         from engine import setup_search as ss
         fdf = ss.load_daily_features(req.market)
@@ -191,9 +291,18 @@ async def analyze_today(
                 d.strftime("%Y-%m-%d"): str(v)
                 for d, v in fdf["archetype"].dropna().items()
             }
+        ctx_by_date = _anchor_context(fdf)
     except Exception as e:
         import logging
-        logging.getLogger(__name__).warning(f"Archetype lookup failed: {e}")
+        logging.getLogger(__name__).warning(f"Daily-feature lookup failed: {e}")
+
+    results = find_today_analogs(
+        today, prev_day, candidates,
+        top_n=req.top_n, session=session, ctx_by_date=ctx_by_date,
+    )
+    today_gap, today_onr = session_context(today, prev_day, session)
+    today_ctx = ctx_by_date.get(today["date"], {})
+    active_weights = results[0]["active_weights"] if results else {}
 
     current_price = float(today["closes"][-1])
 
@@ -209,18 +318,22 @@ async def analyze_today(
     for i, r in enumerate(results):
         cand = r["candidate"]
         n = r["n_candles_compared"]
+        # Absolute position in the candidate's own candle array. Differs from n
+        # whenever the candidate carries overnight candles before its session
+        # open — using n here read the remainder off the wrong candle.
+        split = r["split_index"]
         closes = cand["closes"]
         highs = cand["highs"]
         lows = cand["lows"]
-        rest_n = len(closes) - n
+        rest_n = len(closes) - split
 
         rest_chg = rest_hi = rest_lo = None
         if not is_complete and rest_n > 0:
-            p_at = float(closes[n - 1])
+            p_at = float(closes[split - 1])
             if p_at != 0:
                 rest_chg = (float(closes[-1]) - p_at) / p_at * 100
-                rest_hi = (float(np.max(highs[n:])) - p_at) / p_at * 100
-                rest_lo = (float(np.min(lows[n:])) - p_at) / p_at * 100
+                rest_hi = (float(np.max(highs[split:])) - p_at) / p_at * 100
+                rest_lo = (float(np.min(lows[split:])) - p_at) / p_at * 100
                 rest_changes.append(rest_chg)
                 rest_highs.append(rest_hi)
                 rest_lows.append(rest_lo)
@@ -234,6 +347,14 @@ async def analyze_today(
             archetype=arch_by_date.get(cand["date"]),
             overlap_pct=r["overlap_pct"],
             n_candles_compared=n,
+            split_index=split,
+            overlap_end_ts=_candle_ts(cand, split - 1),
+            gap_pct=_sf(r.get("gap_pct")),
+            onr_pct=_sf(r.get("onr_pct")),
+            onr_rel=r.get("onr_rel"),
+            anchor_eu_dist=_sf(r.get("anchor_eu_dist")),
+            anchor_us_dist=_sf(r.get("anchor_us_dist")),
+            anchor_windows=_anchor_windows(req.market, cand["date"]),
             prev_similarity_pct=round(max(0.0, 1.0 - r["prev_dist"]) * 100, 1),
             day_change_pct=float(cand.get("change_pct", 0)),
             rest_change_pct=_sf(rest_chg),
@@ -275,12 +396,23 @@ async def analyze_today(
         current_price=current_price,
         analogs=analogs,
         rest_outcome=rest_outcome,
+        # Candidates minus today itself — that is the pool actually searched.
+        corpus_days=max(0, len(candidates) - 1),
+        corpus_from=candidates[0]["date"] if candidates else None,
+        corpus_years=req.years,
+        today_gap_pct=_sf(today_gap),
+        today_onr_pct=_sf(today_onr),
+        today_onr_rel=today_ctx.get("onr_rel"),
+        anchor_required=(results[0].get("anchor_required") if results else {}) or {},
+        anchor_skipped_doji=(results[0].get("anchor_skipped_doji") if results else []) or [],
+        cohort_days=(results[0].get("cohort_days") if results else 0) or 0,
+        active_weights={k: round(v, 3) for k, v in active_weights.items() if v > 0},
         computed_at=datetime.now().isoformat(),
     )
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)
-async def run_analysis(
+def run_analysis(
     req: AnalyzeRequest,
     request: Request,
 ):

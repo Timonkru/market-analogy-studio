@@ -10,7 +10,7 @@ router = APIRouter(tags=["health"])
 
 
 @router.get("/health", response_model=HealthResponse)
-async def health_check(request: Request):
+def health_check(request: Request):
     markets = get_available_markets()
     return HealthResponse(
         status="ok",

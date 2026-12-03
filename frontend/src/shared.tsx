@@ -4,8 +4,8 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
-import type { DayContextResponse } from './api'
-import { getDayContext } from './api'
+import type { BuildStatus, DayContextResponse } from './api'
+import { getBuildStatus, getDayContext } from './api'
 import CandleChart from './CandleChart'
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -28,6 +28,85 @@ export const ARCH_LABELS: Record<string, string> = {
   WHIPSAW: 'Whipsaw',
   CHOP: 'Chop',
   NORMAL: 'Normal',
+}
+
+function fmtEta(s: number): string {
+  if (s < 60) return `~${s} s`
+  const m = Math.floor(s / 60)
+  const rest = s % 60
+  return `~${m}:${String(rest).padStart(2, '0')} min`
+}
+
+/**
+ * Loading pane for requests that may trigger the cold feature build
+ * (20-240s per market, Timon 2026-07-23: a blank pane looked broken).
+ * Polls /build-status while `active`; if a build is running it shows a real
+ * progress bar with day count + ETA, otherwise a plain loading note.
+ */
+export function LoadingPane({ market, active, label }: {
+  market: string
+  active: boolean
+  label: string
+}) {
+  const [status, setStatus] = useState<BuildStatus | null>(null)
+
+  useEffect(() => {
+    if (!active) {
+      setStatus(null)
+      return
+    }
+    let stale = false
+    const poll = () =>
+      getBuildStatus(market)
+        .then((s) => {
+          if (!stale) setStatus(s)
+        })
+        .catch(() => {}) // status is best-effort; the data request itself reports errors
+    poll()
+    const id = setInterval(poll, 1500)
+    return () => {
+      stale = true
+      clearInterval(id)
+    }
+  }, [market, active])
+
+  if (!active) return null
+
+  if (!status?.building) {
+    return <div className="placeholder">{label} …</div>
+  }
+
+  const pct = status.pct ?? 0
+  return (
+    <div className="placeholder">
+      <div style={{ marginBottom: 8 }}>
+        Building the daily features for {market} — happens once per market
+        (and after fresh data), then it is served from cache.
+      </div>
+      <div
+        style={{
+          height: 6,
+          borderRadius: 3,
+          background: 'var(--line, #2a3138)',
+          overflow: 'hidden',
+          maxWidth: 420,
+        }}
+      >
+        <div
+          style={{
+            width: `${pct}%`,
+            height: '100%',
+            background: 'var(--accent)',
+            transition: 'width 1.5s linear',
+          }}
+        />
+      </div>
+      <div style={{ marginTop: 6, fontFamily: 'var(--mono)', fontSize: 12 }}>
+        {status.done} / {status.total} days ({pct.toFixed(0)} %)
+        {status.eta_seconds != null && ` · ${fmtEta(status.eta_seconds)} remaining`}
+      </div>
+    </div>
+  )
 }
 
 export function fmtDate(iso: string | undefined | null): string {

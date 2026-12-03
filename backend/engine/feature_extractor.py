@@ -21,6 +21,14 @@ try:
 except ImportError:
     day_metrics = None
 
+# Import via the package when available: the router reads progress from
+# engine.build_progress, and a plain `import build_progress` here would create
+# a SECOND module object with its own empty state (double-import trap).
+try:
+    from engine import build_progress
+except ImportError:
+    import build_progress
+
 try:
     from calendar_service import load_event_calendar, get_events_for_date, get_nearby_events, create_sample_calendar
 except ImportError:
@@ -116,6 +124,19 @@ def candle_feats(bar, prefix):
         f'{prefix}_vol': float(v),
         f'{prefix}_vol_ratio': float(v / vol_avg) if (vol_avg is not None and vol_avg > 0) else np.nan,
     }
+
+
+def _window(df, t0, t1):
+    """Slice [t0, t1) via searchsorted on the sorted index.
+
+    The old boolean masks scanned the FULL 13-year frame for every single day
+    (3 masks x ~3500 days x 350-880k rows ~ billions of comparisons) — that
+    was the 26-minute DOW build Timon hit on 2026-07-23. searchsorted is
+    O(log n) per boundary; the build drops to the actual per-day work.
+    """
+    i0 = df.index.searchsorted(t0, side='left')
+    i1 = df.index.searchsorted(t1, side='left')
+    return df.iloc[i0:i1]
 
 
 def get_bar(df, ts):
@@ -240,8 +261,7 @@ def extract_session_levels(date, prev_date, df15_main, cfg):
     onr_end_date = prev_date if end_offset == -1 else date
     onr_end = localize(onr_end_date, *cfg['onr_today'], tz)
     if not pd.isna(onr_start) and not pd.isna(onr_end):
-        mask = (df15_main.index >= onr_start) & (df15_main.index < onr_end)
-        onr = df15_main.loc[mask]
+        onr = _window(df15_main, onr_start, onr_end)
         if len(onr) > 0:
             feats['onr_high'] = float(onr['high'].max())
             feats['onr_low'] = float(onr['low'].min())
@@ -252,7 +272,7 @@ def extract_session_levels(date, prev_date, df15_main, cfg):
     sess_start = localize(date, *cfg['onr_today'], tz)
     sess_end = localize(date, *cfg['session_close'], tz)
     if not pd.isna(sess_start) and not pd.isna(sess_end):
-        sess = df15_main.loc[(df15_main.index >= sess_start) & (df15_main.index < sess_end)]
+        sess = _window(df15_main, sess_start, sess_end)
         if len(sess) > 0:
             feats['day_open'] = float(sess.iloc[0]['open'])
             feats['day_high'] = float(sess['high'].max())
@@ -262,6 +282,18 @@ def extract_session_levels(date, prev_date, df15_main, cfg):
             feats['day_bullish'] = feats['day_close'] > feats['day_open']
 
     return feats
+
+
+# Gap thresholds — ONE source, shown verbatim in the Setup-Search UI (Timon
+# 2026-07-23: the definition of "Gap Down" / "Big Gap Down" must be visible).
+#   FX pairs barely gap (24/5 trading) → 0.05 %; indices/commodities → 0.10 %.
+#   "Big" is a fixed 0.50 % on every market (setup_search.apply_global_filters).
+FX_MARKETS = {'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF'}
+BIG_GAP_THRESHOLD_PCT = 0.5
+
+
+def gap_threshold(market: str) -> float:
+    return 0.05 if market in FX_MARKETS else 0.10
 
 
 def compute_gap_features(feats, prev_day_close, market='UNKNOWN'):
@@ -280,11 +312,7 @@ def compute_gap_features(feats, prev_day_close, market='UNKNOWN'):
     gap_pct = (day_open - prev_day_close) / prev_day_close * 100
     feats['gap_pct'] = float(gap_pct)
 
-    # Market-specific threshold:
-    #   FX pairs barely gap (24/5 trading) → 0.05%
-    #   Indices/commodities can gap meaningfully → 0.10%
-    fx_markets = {'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF'}
-    threshold = 0.05 if market in fx_markets else 0.10
+    threshold = gap_threshold(market)
 
     if gap_pct > threshold:
         feats['gap_direction'] = 'Gap Up'
@@ -419,6 +447,10 @@ def build_features(market):
     trading_dates = sorted(set(d.date() for d in opens.index))
     print(f'[{market}] {len(trading_dates)} trading days from {trading_dates[0]} to {trading_dates[-1]}', flush=True)
 
+    # Report progress so the UI can show a real bar + ETA during the cold
+    # build instead of a blank pane (Timon 2026-07-23).
+    build_progress.start(market, len(trading_dates))
+
     rows = []
     prev_d = None
     session_ranges = []  # rolling session-range store for the archetype ATR
@@ -432,7 +464,9 @@ def build_features(market):
                                                     + [a for a, *_ in JPN_ANCHORS_15M]
                                                     + [a for a, *_ in JPN_PRE_15M])
 
-    for d in trading_dates:
+    for day_i, d in enumerate(trading_dates):
+        if day_i % 20 == 0:
+            build_progress.report(market, day_i)
         ds = d.isoformat()
         prev_ds = prev_d.isoformat() if prev_d else None
 
@@ -461,7 +495,7 @@ def build_features(market):
             s0 = localize(ds, *a_open, df5_main.index.tz)
             s1 = localize(ds, *cfg['session_close'], df5_main.index.tz)
             if not pd.isna(s0) and not pd.isna(s1) and s1 > s0:
-                sess5 = df5_main.loc[(df5_main.index >= s0) & (df5_main.index < s1)]
+                sess5 = _window(df5_main, s0, s1)
                 if len(sess5) >= 48:
                     rng = float(sess5['high'].max() - sess5['low'].min())
                     atr = float(np.mean(session_ranges[-20:])) if len(session_ranges) >= 10 else np.nan
@@ -496,7 +530,16 @@ def build_features(market):
 
     out_df = pd.DataFrame(rows).set_index('date')
     out_path = OUT_DIR / f'{market}_daily.parquet'
-    out_df.to_parquet(out_path)
+    # Atomic publish: a rebuild takes ~40s, and readers hit this file
+    # concurrently (API handlers run in a threadpool). Writing straight to
+    # out_path would expose a truncated parquet for the whole write; writing
+    # a temp file and renaming makes the swap instantaneous for readers.
+    tmp_path = out_path.with_suffix('.parquet.tmp')
+    out_df.to_parquet(tmp_path)
+    os.replace(tmp_path, out_path)
+    # Success path; the failure path is cleared by the caller's finally
+    # (_ensure_features_built) so the UI never shows a bar for a dead build.
+    build_progress.finish(market)
     print(f'[{market}] wrote {len(out_df)} rows x {len(out_df.columns)} cols -> {out_path.name}', flush=True)
     return out_df
 

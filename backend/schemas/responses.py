@@ -178,6 +178,10 @@ class SetupSearchAnchorsResponse(BaseModel):
     anchor_predicates: list[PredicateOption]  # apply to anchor candles
     day_predicates: list[PredicateOption]     # apply to whole-day
     available_events: list[str]               # e.g. ['FOMC', 'NFP', 'CPI', ...]
+    # Gap filter definition for THIS market, shown verbatim in the UI —
+    # a filter whose threshold is invisible is not testable.
+    gap_threshold_pct: float = 0.10
+    big_gap_threshold_pct: float = 0.50
 
 
 class MatchingDay(BaseModel):
@@ -270,6 +274,32 @@ class ConditionalRow(BaseModel):
     avg_range: float | None = None
 
 
+class SecondaryResult(BaseModel):
+    """Second market alone — same shape of numbers as the primary block."""
+    market: str
+    n_matches: int
+    n_total: int
+    match_pct: float
+    days: list[MatchingDay]
+    projection: SetupSearchProjection | None = None
+
+
+class BothPair(BaseModel):
+    """One matching day on which BOTH markets satisfied their conditions."""
+    date: str
+    primary: MatchingDay
+    secondary: MatchingDay
+
+
+class BothSection(BaseModel):
+    """Intersection cohort. Projections are computed on the INTERSECTION
+    days, per market — 'how did market X go on when both setups held'."""
+    n_both: int
+    pairs: list[BothPair]
+    projection_primary: SetupSearchProjection | None = None
+    projection_secondary: SetupSearchProjection | None = None
+
+
 class SetupSearchResponse(BaseModel):
     market: str
     n_matches: int
@@ -279,6 +309,13 @@ class SetupSearchResponse(BaseModel):
     projection: SetupSearchProjection | None = None
     by_gap: list[ConditionalRow] = []      # bullish % per gap direction
     by_event: list[ConditionalRow] = []    # bullish % per event flag
+    # Period the search ran on — n_total and match_pct refer to THIS window.
+    corpus_from: str | None = None
+    corpus_years: float = 0                # 0 = whole corpus
+    # Second-market panel (Timon 2026-07-23): market 2 alone + the
+    # matching-days intersection. None when no second market was requested.
+    secondary: SecondaryResult | None = None
+    both: BothSection | None = None
 
 
 # ─── Auto-Suggest / Today-Features ───────────────────────────────────────────
@@ -347,8 +384,18 @@ class TodayAnalog(BaseModel):
     candles: list[OHLCCandle]
     closes_normalized: list[float]
     archetype: str | None = None
-    overlap_pct: float                  # overlap of the first n candles
-    n_candles_compared: int
+    overlap_pct: float                  # overlap of the first n session candles
+    n_candles_compared: int             # candles compared, counted from session open
+    split_index: int = 0                # marker position in THIS day's candle array
+    overlap_end_ts: str | None = None   # clock time the overlap reaches to
+    gap_pct: float | None = None        # session open vs previous session close
+    onr_pct: float | None = None        # overnight range, None = no overnight data
+    onr_rel: str | None = None          # above | below | inside
+    anchor_eu_dist: float | None = None  # 0 = identical EU 15min anchor candle
+    anchor_us_dist: float | None = None
+    # EU/US anchor bands for the chart — the analog is judged on these candles,
+    # so they have to be visible on it, exactly as on today's chart.
+    anchor_windows: list[AnchorWindow] = []
     prev_similarity_pct: float          # previous-day context (reference only)
     day_change_pct: float               # how the day itself ended
     rest_change_pct: float | None = None  # from the overlap point to the close
@@ -387,6 +434,24 @@ class TodayAnalogsResponse(BaseModel):
     current_price: float
     analogs: list[TodayAnalog]
     rest_outcome: RestOutcome | None = None
+    # Search pool the analogs were drawn from — without it the period selector
+    # would silently change the result (n belongs next to every number).
+    corpus_days: int = 0
+    corpus_from: str | None = None
+    corpus_years: float = 0             # 0 = whole corpus
+    # Today's session-boundary context. onr None = today has no overnight data,
+    # then the overnight component scored neutral for every candidate.
+    today_gap_pct: float | None = None
+    today_onr_pct: float | None = None
+    today_onr_rel: str | None = None    # above | below | inside the overnight range
+    # Anchor precondition: which anchor candles a day HAD to reproduce, which
+    # were skipped as near-dojis, and how many days survived it.
+    anchor_required: dict[str, bool] = {}
+    anchor_skipped_doji: list[str] = []
+    cohort_days: int = 0
+    # Which score components today could actually supply, already renormalised.
+    # A component missing here did NOT influence the ranking.
+    active_weights: dict[str, float] = {}
     computed_at: str
 
 

@@ -23,6 +23,13 @@ class AnalyzeTodayRequest(BaseModel):
     market: str = Field(..., description="Market ID, e.g. 'DAX'")
     timeframe: str = Field("15min", description="'15min' or '5min'")
     top_n: int = Field(10, ge=3, le=20)
+    years: float = Field(
+        0,
+        ge=0,
+        le=30,
+        description="Only search for analogs in the last N years (0 = whole corpus). "
+        "Same period selector as training (Timon 2026-07-22).",
+    )
 
 
 class OverviewRequest(BaseModel):
@@ -49,12 +56,29 @@ class ExtraMarketFilter(BaseModel):
     chips: list[ChipFilter] = Field(default_factory=list, description="Filter chips for this market")
 
 
+class SecondMarketFilter(BaseModel):
+    """Second market panel (Timon 2026-07-23): own day-local conditions —
+    chips, gap, archetypes. Calendar-global filters (period, weekdays,
+    events) always apply to BOTH markets and live on the main request."""
+    market: str = Field(..., description="Market ID, e.g. 'FTSE'")
+    chips: list[ChipFilter] = Field(default_factory=list)
+    gap: str = Field("Any")
+    archetypes: list[str] = Field(default_factory=list)
+
+
 class SetupSearchRequest(BaseModel):
     market: str = Field(..., description="Market ID, e.g. 'DAX'")
     chips: list[ChipFilter] = Field(default_factory=list, description="Active filter chips")
     # Global filters
     date_from: str | None = Field(None, description="From date YYYY-MM-DD")
     date_to: str | None = Field(None, description="To date YYYY-MM-DD")
+    years: float = Field(
+        0,
+        ge=0,
+        le=30,
+        description="Only search the last N years (0 = whole corpus). Same period "
+        "selector as today/training (Timon 2026-07-22).",
+    )
     weekdays: list[int] | None = Field(None, description="Allowed weekdays (0=Mon, 4=Fri); null = all")
     gap: str = Field("Any", description="'Any' | 'Gap Up' | 'Gap Down' | 'No Gap' | 'Big Gap Up' | 'Big Gap Down'")
     archetypes: list[str] = Field(
@@ -77,6 +101,10 @@ class SetupSearchRequest(BaseModel):
     extra_markets: list[ExtraMarketFilter] = Field(
         default_factory=list, description="Additional markets filtered with AND-intersection"
     )
+    # Second market panel — returns THREE result sets (primary alone,
+    # secondary alone, matching days where both hold). Unlike extra_markets
+    # it does NOT narrow the primary list.
+    second: SecondMarketFilter | None = Field(None)
 
 
 class SetupSearchAnchorsRequest(BaseModel):
