@@ -72,10 +72,26 @@ def _build_lock(market: str) -> threading.Lock:
 _REBUILD_DEBOUNCE_S = 15 * 60
 
 
+def _older_than_candles(market: str, path: Path) -> bool:
+    """True if a candle parquet of the market was written after the features.
+
+    The stale flag of auto_refresh lives in memory only. When the app is
+    closed between a refresh and the rebuild it triggered (2026-12-17: the
+    window was closed mid-build), the flag is gone on the next start and the
+    features silently stay one refresh behind. The file times do not forget.
+    """
+    built = path.stat().st_mtime
+    for tf in ("5min", "15min"):
+        src = ss.PROCESSED_DIR / f"{market}_{tf}.parquet"
+        if src.exists() and src.stat().st_mtime > built:
+            return True
+    return False
+
+
 def _fresh_or_current(market: str, path: Path) -> bool:
     if not path.exists():
         return False
-    if not ar.features_are_stale(market):
+    if not ar.features_are_stale(market) and not _older_than_candles(market, path):
         return True
     return (time.time() - path.stat().st_mtime) < _REBUILD_DEBOUNCE_S
 
@@ -567,6 +583,7 @@ def day_context(
         return float(v)
 
     arch = row.get("archetype")
+    bounds = ss.cash_session_bounds(market, date)
 
     return DayContextResponse(
         market=market,
@@ -583,6 +600,7 @@ def day_context(
         onr_high=_f("onr_high"),
         onr_low=_f("onr_low"),
         archetype=str(arch) if arch is not None and not (isinstance(arch, float) and pd.isna(arch)) else None,
+        session_close_iso=bounds[1].isoformat() if bounds else None,
     )
 
 
@@ -664,6 +682,26 @@ def today_features_endpoint(
         except Exception as e:
             logger.warning(f"Today chart data unavailable for {market}: {e}")
 
+    # Which session the day values above belong to, and whether its close is
+    # final. Judged from the candles, not only from the clock: with lagging
+    # data the clock says "closed" while day_close is still the last printed
+    # candle. Final = the day is over, or the last cash candle is on file and
+    # the clock is far enough past the close for that candle to be complete.
+    sess_open_iso = sess_close_iso = None
+    sess_closed = not is_today
+    bounds = ss.cash_session_bounds(market, payload.get("date") or "")
+    if bounds is not None:
+        sess_start, sess_end = bounds
+        sess_open_iso, sess_close_iso = sess_start.isoformat(), sess_end.isoformat()
+        if is_today and today_candles_raw:
+            try:
+                last_ts = pd.Timestamp(today_candles_raw[-1]["timestamp"])
+                now = pd.Timestamp.now(tz=sess_end.tz)
+                slack = pd.Timedelta(minutes=15)
+                sess_closed = bool(last_ts >= sess_end - slack and now >= sess_end + slack)
+            except Exception as e:
+                logger.warning(f"Session state undetermined for {market}: {e}")
+
     return TodayFeaturesResponse(
         market=payload["market"],
         date=payload["date"],
@@ -687,4 +725,7 @@ def today_features_endpoint(
         today_onr_low=today_onr_l,
         today_gap_pct=today_gap_pct,
         today_gap_direction=today_gap_dir,
+        today_session_open_iso=sess_open_iso,
+        today_session_close_iso=sess_close_iso,
+        today_session_closed=sess_closed,
     )

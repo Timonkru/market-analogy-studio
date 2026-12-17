@@ -372,6 +372,14 @@ class TodayFeaturesResponse(BaseModel):
     today_onr_low: float | None = None
     today_gap_pct: float | None = None
     today_gap_direction: str = "No Data"
+    # Bounds of the cash session that today_day_open / today_day_close /
+    # today_gap_pct refer to. The chart runs longer than this session, so the
+    # UI labels the numbers with these times and marks the close on the chart.
+    today_session_open_iso: str | None = None
+    today_session_close_iso: str | None = None
+    # True once the cash session is over, i.e. today_day_close is final and
+    # no longer just the last printed candle.
+    today_session_closed: bool = False
 
 
 # ─── Today analogs (TODAY is the reference, not a next day) ─────────────────
@@ -388,7 +396,7 @@ class TodayAnalog(BaseModel):
     n_candles_compared: int             # candles compared, counted from session open
     split_index: int = 0                # marker position in THIS day's candle array
     overlap_end_ts: str | None = None   # clock time the overlap reaches to
-    gap_pct: float | None = None        # session open vs previous session close
+    gap_pct: float | None = None        # the gap the ranking used (see today_gap_basis)
     onr_pct: float | None = None        # overnight range, None = no overnight data
     onr_rel: str | None = None          # above | below | inside
     anchor_eu_dist: float | None = None  # 0 = identical EU 15min anchor candle
@@ -397,7 +405,8 @@ class TodayAnalog(BaseModel):
     # so they have to be visible on it, exactly as on today's chart.
     anchor_windows: list[AnchorWindow] = []
     prev_similarity_pct: float          # previous-day context (reference only)
-    day_change_pct: float               # how the day itself ended
+    day_change_pct: float               # cash session open -> close (array fallback)
+    session_close_iso: str | None = None  # cash close of this day, marked on its chart
     rest_change_pct: float | None = None  # from the overlap point to the close
     rest_high_pct: float | None = None
     rest_low_pct: float | None = None
@@ -442,6 +451,13 @@ class TodayAnalogsResponse(BaseModel):
     # Today's session-boundary context. onr None = today has no overnight data,
     # then the overnight component scored neutral for every candidate.
     today_gap_pct: float | None = None
+    # "cash"    = cash open vs previous cash close, read from the daily features
+    #             (same number as stage 1 and Setup Search);
+    # "session" = fallback while today has no feature row yet: display-session
+    #             open vs previous display-session close.
+    today_gap_basis: str = "session"
+    # Previous day's cash-session change (features); None = not in the features.
+    prev_change_pct: float | None = None
     today_onr_pct: float | None = None
     today_onr_rel: str | None = None    # above | below | inside the overnight range
     # Anchor precondition: which anchor candles a day HAD to reproduce, which
@@ -471,6 +487,7 @@ class DayContextResponse(BaseModel):
     onr_high: float | None = None
     onr_low: float | None = None
     archetype: str | None = None
+    session_close_iso: str | None = None  # cash close of `date`, marked on the chart
 
 
 # ─── Atlas (archetype gallery) ───────────────────────────────────────────────

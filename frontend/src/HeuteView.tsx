@@ -25,6 +25,7 @@ import {
   LoadingPane,
   loadTrainingStats,
   pctClass,
+  useElapsed,
 } from './shared'
 
 const CORE_MARKETS = ['DAX', 'NQ', 'DOW', 'GOLD']
@@ -99,6 +100,10 @@ export default function HeuteView({
   const [todayF, setTodayF] = useState<TodayFeaturesResponse | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
   const [todayError, setTodayError] = useState<string | null>(null)
+  // A failed BACKGROUND refresh while a cached state is on screen. It used to
+  // be dropped silently, so the view kept showing an old day with no sign
+  // that the refresh behind it had failed.
+  const [todayRefreshError, setTodayRefreshError] = useState<string | null>(null)
   const [tf1, setTf1] = useState<'15min' | '5min'>('15min')
 
   const [analysis, setAnalysis] = useState<TodayAnalogsResponse | null>(null)
@@ -114,26 +119,34 @@ export default function HeuteView({
   const todayCache = useRef<Record<string, TodayFeaturesResponse>>({})
   const analysisCache = useRef<Record<string, TodayAnalogsResponse>>({})
 
+  // Only the most recent request may touch the state. Without this guard an
+  // older, slower response (e.g. "all" after the user switched to "3 Y")
+  // overwrote the newer result and flipped the loading flag off while the
+  // newer request was still running.
+  const analysisSeq = useRef(0)
+
   const runAnalysis = useCallback((market: string, y: number, quiet = false) => {
-    if (!quiet) {
-      setAnalyzing(true)
-      setSelIdx(null)
-    }
+    const seq = ++analysisSeq.current
+    setAnalyzing(!quiet)
+    if (!quiet) setSelIdx(null)
     setAnalysisError(null)
     postAnalyzeToday(market, 10, y)
       .then((d) => {
         analysisCache.current[`${market}|${y}`] = d
-        setAnalysis(d)
+        if (seq === analysisSeq.current) setAnalysis(d)
       })
-      .catch((e) => setAnalysisError(String(e.message ?? e)))
+      .catch((e) => {
+        if (seq === analysisSeq.current) setAnalysisError(String(e.message ?? e))
+      })
       .finally(() => {
-        if (!quiet) setAnalyzing(false)
+        if (seq === analysisSeq.current) setAnalyzing(false)
       })
   }, [])
 
   // Today's state (the chart follows the 15m/5m toggle)
   useEffect(() => {
     setTodayError(null)
+    setTodayRefreshError(null)
     const cached = todayCache.current[`${selected}|${tf1}`]
     if (cached) {
       setTodayF(cached) // instant; the fetch below refreshes silently
@@ -148,7 +161,9 @@ export default function HeuteView({
         if (!stale) setTodayF(d)
       })
       .catch((e) => {
-        if (!stale && !cached) setTodayError(String(e.message ?? e))
+        if (stale) return
+        if (cached) setTodayRefreshError(String(e.message ?? e))
+        else setTodayError(String(e.message ?? e))
       })
       .finally(() => {
         if (!stale) setTodayLoading(false)
@@ -177,9 +192,45 @@ export default function HeuteView({
     .sort()
 
   const live = todayF?.is_today ?? false
+  // Stage 1 reads the daily features, stage 2 the raw candles. They must
+  // agree on which day "today" is; on 2026-12-17 they did not (15.12. vs
+  // 17.12.) and nothing on screen said so.
+  const dayMismatch =
+    todayF && analysis && !analyzing && todayF.date && analysis.today.date !== todayF.date
+      ? `Day state shows ${fmtDate(todayF.date)}, but the analog search ran on ${fmtDate(
+          analysis.today.date,
+        )} (${analysis.today_n_candles} candles). The two data paths disagree — the results below do not belong to the day shown above.`
+      : null
+  const analysisElapsed = useElapsed(analyzing)
   const dayChg =
     todayF?.today_day_open && todayF?.today_day_close
       ? ((todayF.today_day_close - todayF.today_day_open) / todayF.today_day_open) * 100
+      : null
+
+  // Open / Close / Day / Gap are CASH-SESSION values (DAX 09:00–17:30) — the
+  // definition the whole corpus is built on. The chart next to them runs on
+  // to the end of the tradable day (DAX 22:00), so on 2026-12-17 "Close
+  // 25.162,99" stood beside a last candle at 24.917 with nothing explaining
+  // the difference. Hence: label the numbers with their session times, mark
+  // the close on the chart, and show what happened after it as its own row.
+  const sessOpen = fmtClock(todayF?.today_session_open_iso)
+  const sessClose = fmtClock(todayF?.today_session_close_iso)
+  const sessClosed = todayF?.today_session_closed ?? !live
+  const sessTitle =
+    sessOpen && sessClose ? `Cash session ${sessOpen}–${sessClose}` : undefined
+  const lastCandle = todayF?.today_candles[todayF.today_candles.length - 1]
+  const afterClose =
+    sessClosed &&
+    lastCandle &&
+    todayF?.today_day_close &&
+    todayF.today_session_close_iso &&
+    new Date(lastCandle.timestamp).getTime() >=
+      new Date(todayF.today_session_close_iso).getTime()
+      ? {
+          price: lastCandle.close,
+          pct: ((lastCandle.close - todayF.today_day_close) / todayF.today_day_close) * 100,
+          at: fmtClock(lastCandle.timestamp),
+        }
       : null
 
   return (
@@ -236,23 +287,66 @@ export default function HeuteView({
         ) : todayError ? (
           <div className="notice">Day state could not be loaded: {todayError}</div>
         ) : todayF ? (
+          <>
+          {todayRefreshError && (
+            <div className="notice">
+              Refreshing the day state failed ({todayRefreshError}) — showing the
+              state loaded earlier.
+            </div>
+          )}
+          {dayMismatch && <div className="notice">{dayMismatch}</div>}
           <div className="heute-grid">
             <div>
               <dl className="kv">
                 <dt>Date</dt>
                 <dd>{fmtDate(todayF.date)}</dd>
-                <dt>Gap</dt>
+                <dt
+                  title={
+                    sessOpen && sessClose
+                      ? `Cash open ${sessOpen} against the previous cash close ${sessClose}`
+                      : undefined
+                  }
+                >
+                  Gap
+                </dt>
                 <dd className={pctClass(todayF.today_gap_pct)}>
                   {todayF.today_gap_direction !== 'No Data'
                     ? `${todayF.today_gap_direction} (${fmtPct(todayF.today_gap_pct)})`
                     : '–'}
                 </dd>
-                <dt>Open</dt>
+                <dt title={sessTitle}>Open{sessOpen ? ` ${sessOpen}` : ''}</dt>
                 <dd>{fmtNum(todayF.today_day_open)}</dd>
-                <dt>{live ? 'Last price' : 'Close'}</dt>
+                <dt title={sessTitle}>
+                  {sessClosed ? `Close${sessClose ? ` ${sessClose}` : ''}` : 'Last price'}
+                </dt>
                 <dd>{fmtNum(todayF.today_day_close)}</dd>
-                <dt>Day</dt>
+                <dt
+                  title={
+                    sessClosed
+                      ? sessTitle
+                      : sessTitle && `${sessTitle} — so far, from the open to the last price`
+                  }
+                >
+                  Day
+                </dt>
                 <dd className={pctClass(dayChg)}>{fmtPct(dayChg)}</dd>
+                {afterClose && (
+                  <>
+                    <dt
+                      title={`Close of the last candle on the chart (${afterClose.at}) against the ${
+                        sessClose ?? 'cash'
+                      } close — not part of Day`}
+                    >
+                      After close
+                    </dt>
+                    <dd>
+                      {fmtNum(afterClose.price)}{' '}
+                      <span className={pctClass(afterClose.pct)}>
+                        ({fmtPct(afterClose.pct)})
+                      </span>
+                    </dd>
+                  </>
+                )}
                 <dt>ONR</dt>
                 <dd>
                   {fmtNum(todayF.today_onr_low)} – {fmtNum(todayF.today_onr_high)}
@@ -283,8 +377,12 @@ export default function HeuteView({
               {analysis?.prev && (
                 <div className="hint-line">
                   Previous day as reference ({fmtDate(analysis.prev.date)}):{' '}
-                  <span className={pctClass(analysis.prev.change_pct)}>
-                    {fmtPct(analysis.prev.change_pct)}
+                  {/* Cash session like "Day" above; the array value is only
+                      the fallback for a day missing from the features. */}
+                  <span
+                    className={pctClass(analysis.prev_change_pct ?? analysis.prev.change_pct)}
+                  >
+                    {fmtPct(analysis.prev_change_pct ?? analysis.prev.change_pct)}
                   </span>
                 </div>
               )}
@@ -311,6 +409,7 @@ export default function HeuteView({
                 onrHigh={todayF.today_onr_high}
                 onrLow={todayF.today_onr_low}
                 windows={todayF.today_anchor_windows}
+                sessionCloseIso={todayF.today_session_close_iso}
                 height={210}
                 interactive
                 title={`Today · ${selected} · ${tf1} · ${fmtDate(todayF.date)}`}
@@ -336,6 +435,7 @@ export default function HeuteView({
                     }
                     splitLabel={fmtClock(analysis.analogs[0].overlap_end_ts)}
                     windows={analysis.analogs[0].anchor_windows}
+                    sessionCloseIso={analysis.analogs[0].session_close_iso}
                     title={`Analog #1 · ${fmtDate(analysis.analogs[0].date)} · ${fmtNum(
                       analysis.analogs[0].overlap_pct,
                       1,
@@ -361,11 +461,20 @@ export default function HeuteView({
                 </>
               ) : (
                 <div className="placeholder">
-                  {analyzing ? 'searching the day with the largest overlap …' : '–'}
+                  {analyzing
+                    ? `searching the day with the largest overlap … ${
+                        analysisElapsed >= 3 ? `${analysisElapsed} s` : ''
+                      }`
+                    : analysisError
+                      ? `Analysis failed: ${analysisError}`
+                      : analysis
+                        ? 'No analog day found for the candles printed so far.'
+                        : '–'}
                 </div>
               )}
             </div>
           </div>
+          </>
         ) : null}
       </section>
 
@@ -392,13 +501,18 @@ export default function HeuteView({
           </span>
         </h3>
 
-        {analyzing && (
-          <div className="placeholder">
-            Comparing the candles printed today against every trading day …
-          </div>
-        )}
+        <LoadingPane
+          market={selected}
+          active={analyzing}
+          label="Comparing the candles printed today against every trading day"
+          hint="The first analysis after a start reads the full history of this market — usually well under a minute, longer while the daily features are being rebuilt."
+        />
         {analysisError && (
-          <div className="notice">Analysis failed: {analysisError}</div>
+          <div className="notice">
+            {analysis
+              ? `Refreshing the analysis failed (${analysisError}) — showing the last result.`
+              : `Analysis failed: ${analysisError}`}
+          </div>
         )}
 
         {analysis && !analyzing && (
@@ -408,7 +522,14 @@ export default function HeuteView({
               {analysis.corpus_days} days
               {analysis.corpus_from ? ` since ${fmtDate(analysis.corpus_from)}` : ''}
               {analysis.corpus_years > 0 ? ` (last ${analysis.corpus_years} y)` : ' (full corpus)'}
-              <span className="status-chip" title="Session open vs previous session close">
+              <span
+                className="status-chip"
+                title={
+                  analysis.today_gap_basis === 'cash'
+                    ? 'Cash open vs previous cash close — the same gap as in stage 1 and Setup Search; the candidates are measured the same way'
+                    : 'Today has no cash-session open yet: session open vs previous session close, for today and every candidate alike'
+                }
+              >
                 gap {fmtPct(analysis.today_gap_pct)}
               </span>
               {/* An honest blank: without overnight candles there is no range
@@ -630,7 +751,7 @@ function AnalogFacts({
         <dt>Previous day similarity</dt>
         <dd>{fmtNum(t.prev_similarity_pct, 1)} %</dd>
         <dt>Gap</dt>
-        <dd className={pctClass(t.features.gap_pct)}>{fmtPct(t.features.gap_pct)}</dd>
+        <dd className={pctClass(t.gap_pct)}>{fmtPct(t.gap_pct)}</dd>
         <dt>Day total</dt>
         <dd className={pctClass(t.day_change_pct)}>{fmtPct(t.day_change_pct)}</dd>
         <dt>Range</dt>

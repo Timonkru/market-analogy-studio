@@ -591,6 +591,20 @@ def find_today_analogs(
 
     ctx_by_date = ctx_by_date or {}
     ctx_today = ctx_by_date.get(today["date"], {})
+
+    # Which gap: the CASH gap from the daily features (cash open vs previous
+    # cash close, DAX 17:30 -> 09:00) whenever today has one. It is the gap
+    # definition of the whole corpus — Setup Search filters on it, stage 1 of
+    # the Today view prints it, and the overnight range ranked right next to
+    # it covers exactly that window. session_context() measures against the
+    # end of the DISPLAY session instead (DAX 22:00), which on 2026-12-17 put
+    # "+1.17 %" and "+0.19 %" for the same gap on one screen.
+    # All-or-nothing per request: either every day is measured the cash way or
+    # (today has no feature row yet) every day the display-session way —
+    # never one definition for today and another for the candidates.
+    use_cash_gap = ctx_today.get("gap_pct") is not None
+    if use_cash_gap:
+        gap_today = float(ctx_today["gap_pct"])
     eu_today = ctx_today.get("eu")
     us_today = ctx_today.get("us")
 
@@ -679,11 +693,14 @@ def find_today_analogs(
         d_prev = _prev_context_dist(prev_day, cand_prev)
         d_ev = _event_dist(today, day)
 
+        ctx_c = ctx_by_date.get(day["date"], {})
         gap_c, onr_c = session_context(day, cand_prev, session)
+        if use_cash_gap:
+            # None (day missing from the features) scores neutral below.
+            gap_c = ctx_c.get("gap_pct")
         # Scale: 1.0 pp gap difference = maximum distance.
         d_gap = _scalar_dist(gap_today, gap_c, 1.0)
 
-        ctx_c = ctx_by_date.get(day["date"], {})
         # None (candidate lacks the candle) -> 0.5, the neutral convention.
         d_eu = anchor_distance(eu_today, ctx_c.get("eu"))
         d_us = anchor_distance(us_today, ctx_c.get("us"))

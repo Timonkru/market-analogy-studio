@@ -37,18 +37,40 @@ function fmtEta(s: number): string {
   return `~${m}:${String(rest).padStart(2, '0')} min`
 }
 
+/** Seconds since `active` turned true (0 while inactive). A wait that shows
+ *  nothing but a static sentence is indistinguishable from a hang — on
+ *  2026-12-17 a 3.5 minute cold start was reported as "something is broken". */
+export function useElapsed(active: boolean): number {
+  const [sec, setSec] = useState(0)
+  useEffect(() => {
+    setSec(0)
+    if (!active) return
+    const t0 = Date.now()
+    const id = setInterval(() => setSec(Math.round((Date.now() - t0) / 1000)), 1000)
+    return () => clearInterval(id)
+  }, [active])
+  return sec
+}
+
+function fmtElapsed(s: number): string {
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`
+}
+
 /**
  * Loading pane for requests that may trigger the cold feature build
  * (20-240s per market, Timon 2026-07-23: a blank pane looked broken).
  * Polls /build-status while `active`; if a build is running it shows a real
- * progress bar with day count + ETA, otherwise a plain loading note.
+ * progress bar with day count + ETA, otherwise a loading note with the
+ * elapsed time. `hint` is shown once the wait exceeds a few seconds.
  */
-export function LoadingPane({ market, active, label }: {
+export function LoadingPane({ market, active, label, hint }: {
   market: string
   active: boolean
   label: string
+  hint?: string
 }) {
   const [status, setStatus] = useState<BuildStatus | null>(null)
+  const elapsed = useElapsed(active)
 
   useEffect(() => {
     if (!active) {
@@ -73,7 +95,12 @@ export function LoadingPane({ market, active, label }: {
   if (!active) return null
 
   if (!status?.building) {
-    return <div className="placeholder">{label} …</div>
+    return (
+      <div className="placeholder">
+        {label} … {elapsed >= 3 && <span style={{ fontFamily: 'var(--mono)' }}>{fmtElapsed(elapsed)}</span>}
+        {hint && elapsed >= 6 && <div style={{ marginTop: 6, fontSize: 12 }}>{hint}</div>}
+      </div>
+    )
   }
 
   const pct = status.pct ?? 0
@@ -104,6 +131,7 @@ export function LoadingPane({ market, active, label }: {
       <div style={{ marginTop: 6, fontFamily: 'var(--mono)', fontSize: 12 }}>
         {status.done} / {status.total} days ({pct.toFixed(0)} %)
         {status.eta_seconds != null && ` · ${fmtEta(status.eta_seconds)} remaining`}
+        {` · waiting ${fmtElapsed(elapsed)}`}
       </div>
     </div>
   )
@@ -248,6 +276,7 @@ export function SlideshowPanel({
               onrHigh={ctx.onr_high}
               onrLow={ctx.onr_low}
               windows={ctx.anchor_windows}
+              sessionCloseIso={ctx.session_close_iso}
               height={260}
               interactive
               title={`${ctx.prev_date ? `${fmtDate(ctx.prev_date)}  ·  ` : ''}${fmtDate(

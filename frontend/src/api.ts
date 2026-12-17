@@ -152,6 +152,12 @@ export interface TodayFeaturesResponse {
   today_onr_low: number | null
   today_gap_pct: number | null
   today_gap_direction: string
+  /** Bounds of the cash session that open/close/day/gap above refer to. The
+   *  chart runs longer, so the numbers are labelled with these times. */
+  today_session_open_iso: string | null
+  today_session_close_iso: string | null
+  /** Cash session over — today_day_close is final, not the last candle. */
+  today_session_closed: boolean
 }
 
 async function jsonOrThrow(r: Response) {
@@ -217,7 +223,10 @@ export interface TodayAnalog {
   anchor_us_dist: number | null
   anchor_windows: AnchorWindow[]
   prev_similarity_pct: number
+  /** Cash session open → close, same definition as stage 1 / Atlas. */
   day_change_pct: number
+  /** Cash close of this day — marked on its chart. */
+  session_close_iso: string | null
   rest_change_pct: number | null
   rest_high_pct: number | null
   rest_low_pct: number | null
@@ -257,6 +266,11 @@ export interface TodayAnalogsResponse {
   corpus_from: string | null
   corpus_years: number
   today_gap_pct: number | null
+  /** 'cash' = cash open vs previous cash close (same number as stage 1);
+   *  'session' = fallback while today has no feature row yet. */
+  today_gap_basis: 'cash' | 'session'
+  /** Previous day's cash-session change; null = not in the features. */
+  prev_change_pct: number | null
   today_onr_pct: number | null
   today_onr_rel: string | null
   /** Anchor candles a day HAD to reproduce (hard precondition). */
@@ -511,6 +525,8 @@ export interface DayContextResponse {
   onr_high: number | null
   onr_low: number | null
   archetype: string | null
+  /** Cash close of `date` — marked on the chart. */
+  session_close_iso: string | null
 }
 
 export function getDayContext(

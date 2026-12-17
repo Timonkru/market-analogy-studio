@@ -143,29 +143,42 @@ def get_events_for_date(calendar_df: pd.DataFrame, date: str) -> list[str]:
     return list(set(events))
 
 
-def get_nearby_events(calendar_df: pd.DataFrame, date: str, window_days: int = 5) -> dict:
+def _high_impact_sorted(calendar_df: pd.DataFrame) -> pd.DataFrame:
+    """High-impact events with a parsed `_dt` column, sorted ascending."""
+    high_events = calendar_df[calendar_df["impact"] == "High"].copy()
+    high_events["_dt"] = pd.to_datetime(high_events["date"])
+    return high_events.sort_values("_dt", ascending=True, kind="stable").reset_index(drop=True)
+
+
+def get_nearby_events(
+    calendar_df: pd.DataFrame,
+    date: str,
+    window_days: int = 5,
+    _high: Optional[pd.DataFrame] = None,
+) -> dict:
     """
     Find the last and next High-impact events relative to a date.
     Returns dict with 'prev_event', 'prev_days', 'next_event', 'next_days'.
+
+    `_high` is the prepared frame from _high_impact_sorted. Callers that tag
+    many days pass it in: building it per call (filter + copy + date parsing)
+    cost 38 s for the 3,600 DAX days on a cold start (measured 2026-12-17).
     """
     if calendar_df.empty:
         return {}
 
-    high_events = calendar_df[calendar_df["impact"] == "High"].copy()
+    high_events = _high if _high is not None else _high_impact_sorted(calendar_df)
     if high_events.empty:
         return {}
 
     ref = pd.to_datetime(date)
-    high_events["_dt"] = pd.to_datetime(high_events["date"])
-
-    # Last event (before or on date)
-    past = high_events[high_events["_dt"] <= ref].sort_values("_dt", ascending=False)
-    # Next event (after date)
-    future = high_events[high_events["_dt"] > ref].sort_values("_dt", ascending=True)
+    # Sorted ascending: everything before `pos` is <= ref, everything from
+    # `pos` on is > ref.
+    pos = int(high_events["_dt"].values.searchsorted(ref.to_datetime64(), side="right"))
 
     result = {}
-    if not past.empty:
-        row = past.iloc[0]
+    if pos > 0:
+        row = high_events.iloc[pos - 1]   # last event before or on date
         days_ago = (ref - row["_dt"]).days
         if days_ago <= window_days:
             tag = get_events_for_date(calendar_df, row["date"])
@@ -173,8 +186,8 @@ def get_nearby_events(calendar_df: pd.DataFrame, date: str, window_days: int = 5
             result["prev_days"] = days_ago
             result["prev_date"] = row["date"]
 
-    if not future.empty:
-        row = future.iloc[0]
+    if pos < len(high_events):
+        row = high_events.iloc[pos]       # next event after date
         days_until = (row["_dt"] - ref).days
         if days_until <= window_days:
             tag = get_events_for_date(calendar_df, row["date"])
@@ -187,9 +200,14 @@ def get_nearby_events(calendar_df: pd.DataFrame, date: str, window_days: int = 5
 
 def tag_days_with_events(day_features: list[dict], calendar_df: pd.DataFrame) -> list[dict]:
     """Add event tags and nearby-event context to each day's features."""
+    high = _high_impact_sorted(calendar_df) if not calendar_df.empty else None
+    # Most days carry no event: skip the frame scan for those.
+    event_dates = set(calendar_df["date"].astype(str)) if not calendar_df.empty else set()
     for day in day_features:
-        day["events"] = get_events_for_date(calendar_df, day["date"])
-        day["nearby_events"] = get_nearby_events(calendar_df, day["date"])
+        day["events"] = (
+            get_events_for_date(calendar_df, day["date"]) if str(day["date"]) in event_dates else []
+        )
+        day["nearby_events"] = get_nearby_events(calendar_df, day["date"], _high=high)
     return day_features
 
 

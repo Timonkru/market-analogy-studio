@@ -126,10 +126,14 @@ UTC. To add your own market, extend that file plus
 - **Archetype thresholds are heuristic** and calibrated on index cash sessions
   (DAX/FTSE/NQ/DOW). They run unchanged on FX, metals and Asian indices —
   untested whether they separate meaningfully there.
-- **Three day definitions coexist:** session (feature extractor), calendar day
-  (similarity preprocessor) and `MARKET_SESSION` (search/training). As a
-  result, "day %" and base rates differ between views. Unifying them is open
-  work.
+- **One day definition for the numbers, a wider window for the charts.** Open,
+  Close, Day % and Gap in Today, Setup Search and the Atlas refer to the cash
+  session of the daily features (e.g. DAX 09:00–17:30 local time). The charts
+  show the whole tradable day (`MARKET_SESSION`, DAX until 22:00) and mark
+  that close. Not unified yet: the day-shape comparison in Today runs on
+  UTC-calendar-day candle arrays, "rest of the day" is measured to the end of
+  the chart window, and the older next-day analysis endpoint still reports the
+  array-based day %. Base rates can therefore still differ between views.
 - **The training ground truth** is ONE mechanical definition of "how the day
   ended" — not a setup R-multiple, not a backtest result.
 - **Similarity is descriptive.** That historical days looked alike says

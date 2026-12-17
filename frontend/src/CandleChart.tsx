@@ -21,6 +21,10 @@ interface Props {
    *  the marker sits at the last candle printed today, which lags the real
    *  time whenever the data does. */
   splitLabel?: string
+  /** Cash-session close (ISO). The chart shows the whole tradable day, the
+   *  day figures next to it end at this close — so it is marked wherever
+   *  candles after it are on screen. Drawn between two candles, never on one. */
+  sessionCloseIso?: string | null
   /** [from, to) — candles outside (previous/next day) are dimmed. */
   focusRange?: [number, number]
   /** Do NOT draw candles from this index on (training: hidden remainder),
@@ -62,6 +66,7 @@ export default function CandleChart({
   title,
   splitIndex,
   splitLabel,
+  sessionCloseIso,
   focusRange,
   hideFrom,
   compact = false,
@@ -164,6 +169,21 @@ export default function CandleChart({
       return a < 0 ? null : { label: w.label, i0: a, i1: b }
     })
     .filter(Boolean) as { label: string; i0: number; i1: number }[]
+
+  // First visible candle at/after the cash close; the marker goes in front of
+  // it. Nothing is drawn while no such candle exists (session still running)
+  // or when it is the first one in view (the close lies left of the window).
+  const closeMs = sessionCloseIso ? new Date(sessionCloseIso).getTime() : NaN
+  let closeLocal = -1
+  if (!isNaN(closeMs)) {
+    for (let i = 0; i < n; i++) {
+      if (hideFrom != null && i + i0 >= hideFrom) break
+      if (times[i] >= closeMs) {
+        closeLocal = i
+        break
+      }
+    }
+  }
 
   const splitLocal = splitIndex != null ? splitIndex - i0 : null
   const focusLocal: [number, number] | null = focusRange
@@ -328,6 +348,32 @@ export default function CandleChart({
             stroke="var(--faint)"
             strokeWidth={0.8}
           />
+        )}
+
+        {closeLocal > 0 && (
+          <g>
+            <line
+              x1={x(closeLocal) - step / 2}
+              x2={x(closeLocal) - step / 2}
+              y1={padT - 2}
+              y2={height - padB + 4}
+              stroke="var(--muted)"
+              strokeWidth={0.8}
+              strokeDasharray="1 2.5"
+            />
+            {!compact && (
+              <text
+                x={x(closeLocal) - step / 2}
+                y={padT - 4}
+                fontSize={6.5}
+                fill="var(--muted)"
+                fontFamily="var(--mono)"
+                textAnchor="middle"
+              >
+                close {fmtTime(sessionCloseIso!)}
+              </text>
+            )}
+          </g>
         )}
 
         {splitLocal != null && splitLocal > 0 && splitLocal < n && (

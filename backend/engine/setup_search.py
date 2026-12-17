@@ -387,6 +387,37 @@ def _market_tz_index(market: str, timeframe: str):
     return idx
 
 
+def cash_session_bounds(market: str, date_iso: str) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """[open, close) of the cash session the daily features are built on.
+
+    This is the ONE day definition of the corpus: `day_open`, `day_close`,
+    `gap_pct` and the overnight range in the feature file all refer to it
+    (DAX 09:00–17:30 Berlin). The charts deliberately show more — the whole
+    tradable day up to MARKET_SESSION["end"] (DAX 22:00) — so every view that
+    prints a "Close" next to such a chart has to say which one it means and
+    mark it (2026-12-17: panel close 25,162.99 next to a chart ending at
+    24,917 looked like a bug and was a missing label).
+
+    Returns None when the market has no such window on that date.
+    """
+    from engine.feature_extractor import MARKET_CFG
+
+    cfg = MARKET_CFG.get(market)
+    if not cfg or not date_iso:
+        return None
+    try:
+        day = pd.Timestamp(date_iso).date()
+        oh, om = cfg["onr_today"]
+        ch, cm = cfg["session_close"]
+        start = pd.Timestamp(f"{day} {oh:02d}:{om:02d}", tz=cfg["tz"])
+        end = pd.Timestamp(f"{day} {ch:02d}:{cm:02d}", tz=cfg["tz"])
+    except Exception:
+        return None
+    if end <= start:
+        return None
+    return start, end
+
+
 def load_session_candles(
     market: str,
     date_iso: str,

@@ -3,6 +3,8 @@ Analyze endpoint — the core analysis pipeline.
 Ported from the Streamlit app.py orchestration logic.
 """
 
+import threading
+
 import numpy as np
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Request
@@ -27,6 +29,20 @@ router = APIRouter(tags=["analyze"])
 # and the row count -> invalidates itself as soon as new data arrives.
 _FEATURES_CACHE: dict = {}
 
+# One extraction per market/timeframe at a time. Handlers run in a threadpool
+# and the UI sends this request more than once on a cold start (React
+# StrictMode double-fires the effect, and switching the period sends another
+# one). Without the lock each of them ran the full extraction in parallel,
+# all sharing one GIL with the feature build: measured 2026-12-17, DAX cold,
+# 213 s per request instead of ~40 s — the "analysis hangs" Timon reported.
+_FEATURES_LOCKS: dict = {}
+_FEATURES_LOCKS_GUARD = threading.Lock()
+
+
+def _features_lock(market: str, timeframe: str) -> threading.Lock:
+    with _FEATURES_LOCKS_GUARD:
+        return _FEATURES_LOCKS.setdefault((market, timeframe), threading.Lock())
+
 
 def _get_tagged_features(market: str, timeframe: str):
     """All day features incl. event tagging, cached process-wide."""
@@ -37,11 +53,16 @@ def _get_tagged_features(market: str, timeframe: str):
     hit = _FEATURES_CACHE.get((market, timeframe))
     if hit and hit[0] == key:
         return hit[1]
-    all_features = extract_all_day_features(df)
-    calendar = create_sample_calendar()
-    tag_days_with_events(all_features, calendar)
-    _FEATURES_CACHE[(market, timeframe)] = (key, all_features)
-    return all_features
+    with _features_lock(market, timeframe):
+        # Another request may have finished the extraction while we waited.
+        hit = _FEATURES_CACHE.get((market, timeframe))
+        if hit and hit[0] == key:
+            return hit[1]
+        all_features = extract_all_day_features(df)
+        calendar = create_sample_calendar()
+        tag_days_with_events(all_features, calendar)
+        _FEATURES_CACHE[(market, timeframe)] = (key, all_features)
+        return all_features
 
 
 def _features_to_day(f: dict) -> DayFeatures:
@@ -188,7 +209,11 @@ def _anchor_context(fdf) -> dict[str, dict]:
         }
 
     prefixes = tuple(f"{k}_" for k in ANCHOR_KEYS)
-    cols = [c for c in fdf.columns if c.startswith(prefixes) or c.startswith("onr_")]
+    day_cols = ("gap_pct", "day_open", "day_close")
+    cols = [
+        c for c in fdf.columns
+        if c.startswith(prefixes) or c.startswith("onr_") or c in day_cols
+    ]
     out: dict[str, dict] = {}
     for date, row in fdf[cols].to_dict("index").items():
         hi, lo = _f(row, "onr_high"), _f(row, "onr_low")
@@ -198,14 +223,33 @@ def _anchor_context(fdf) -> dict[str, dict]:
             onr_rel = "above" if close > hi else "below" if close < lo else "inside"
             onr_pos = (close - lo) / (hi - lo)
         anchors = {k: _anchor(row, k) for k in ANCHOR_KEYS}
+        # Cash-session day values — the corpus definition (see
+        # setup_search.cash_session_bounds). The Today view reads gap and day
+        # change from here so that it shows the same numbers as its own
+        # stage 1, Setup Search and the Atlas.
+        d_open, d_close = _f(row, "day_open"), _f(row, "day_close")
         out[date.strftime("%Y-%m-%d")] = {
             "anchors": anchors,
             "eu": anchors["eu1_15m"],
             "us": anchors["us1_15m"],
             "onr_rel": onr_rel,
             "onr_pos": onr_pos,
+            "gap_pct": _f(row, "gap_pct"),
+            "day_change_pct": (
+                (d_close - d_open) / d_open * 100 if d_open and d_close is not None else None
+            ),
         }
     return out
+
+
+def _session_close_iso(market: str, date_iso: str) -> str | None:
+    """Cash close of one day as ISO timestamp — the chart marker position."""
+    try:
+        from engine import setup_search as ss
+        bounds = ss.cash_session_bounds(market, date_iso)
+        return bounds[1].isoformat() if bounds else None
+    except Exception:
+        return None
 
 
 def _anchor_windows(market: str, date_iso: str):
@@ -248,6 +292,19 @@ def analyze_today(
     candles printed today. The previous day only enters as context.
     No next day: the analog day itself shows how it went on.
     """
+    import logging
+    log = logging.getLogger(__name__)
+
+    # Same live refresh the day-state endpoint runs, behind the same lock: the
+    # UI calls both in parallel, and both must look at the same candles.
+    # Before 2026-12-17 only /today-features refreshed, so the two stages of
+    # the Today view could describe different days.
+    try:
+        from engine import auto_refresh as ar
+        ar.refresh_market_if_stale(req.market)
+    except Exception as e:
+        log.warning(f"Auto-refresh failed for {req.market}: {e}")
+
     all_features = _get_tagged_features(req.market, req.timeframe)
     if all_features is None:
         from fastapi import HTTPException
@@ -285,6 +342,15 @@ def analyze_today(
     ctx_by_date: dict[str, dict] = {}
     try:
         from engine import setup_search as ss
+        # Wait for a pending rebuild instead of reading the file it is about
+        # to replace: the old file has no row for today, so today's anchor
+        # candles were missing from the first ranking after every refresh
+        # ("Required pattern: none" although the anchors were printed).
+        try:
+            from routers.setup_search import _ensure_features_built
+            _ensure_features_built(req.market)
+        except Exception as e:
+            log.warning(f"Feature rebuild failed for {req.market}, using the existing file: {e}")
         fdf = ss.load_daily_features(req.market)
         if "archetype" in fdf.columns:
             arch_by_date = {
@@ -293,15 +359,20 @@ def analyze_today(
             }
         ctx_by_date = _anchor_context(fdf)
     except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"Daily-feature lookup failed: {e}")
+        log.warning(f"Daily-feature lookup failed: {e}")
 
     results = find_today_analogs(
         today, prev_day, candidates,
         top_n=req.top_n, session=session, ctx_by_date=ctx_by_date,
     )
-    today_gap, today_onr = session_context(today, prev_day, session)
     today_ctx = ctx_by_date.get(today["date"], {})
+    # Same rule as inside find_today_analogs: the cash gap from the features
+    # when today has one, otherwise the display-session gap for everybody.
+    session_gap, today_onr = session_context(today, prev_day, session)
+    cash_gap = today_ctx.get("gap_pct")
+    today_gap = cash_gap if cash_gap is not None else session_gap
+    gap_basis = "cash" if cash_gap is not None else "session"
+    prev_ctx = ctx_by_date.get(prev_day["date"], {}) if prev_day else {}
     active_weights = results[0]["active_weights"] if results else {}
 
     current_price = float(today["closes"][-1])
@@ -338,6 +409,11 @@ def analyze_today(
                 rest_highs.append(rest_hi)
                 rest_lows.append(rest_lo)
 
+        # Cash session open -> close, like every other "day" number in the app.
+        # The array value (first to last candle of the UTC day) is only the
+        # fallback for days missing from the feature file.
+        cash_chg = (ctx_by_date.get(cand["date"]) or {}).get("day_change_pct")
+
         analogs.append(TodayAnalog(
             rank=i + 1,
             date=cand["date"],
@@ -356,7 +432,8 @@ def analyze_today(
             anchor_us_dist=_sf(r.get("anchor_us_dist")),
             anchor_windows=_anchor_windows(req.market, cand["date"]),
             prev_similarity_pct=round(max(0.0, 1.0 - r["prev_dist"]) * 100, 1),
-            day_change_pct=float(cand.get("change_pct", 0)),
+            day_change_pct=float(cash_chg if cash_chg is not None else cand.get("change_pct", 0)),
+            session_close_iso=_session_close_iso(req.market, cand["date"]),
             rest_change_pct=_sf(rest_chg),
             rest_high_pct=_sf(rest_hi),
             rest_low_pct=_sf(rest_lo),
@@ -401,6 +478,8 @@ def analyze_today(
         corpus_from=candidates[0]["date"] if candidates else None,
         corpus_years=req.years,
         today_gap_pct=_sf(today_gap),
+        today_gap_basis=gap_basis,
+        prev_change_pct=_sf(prev_ctx.get("day_change_pct")),
         today_onr_pct=_sf(today_onr),
         today_onr_rel=today_ctx.get("onr_rel"),
         anchor_required=(results[0].get("anchor_required") if results else {}) or {},
